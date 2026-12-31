@@ -14,6 +14,7 @@ export type EventRow = {
   name: string
   starts_at: string
   ends_at: string
+  is_all_day: boolean
   parent_event_id: string | null
   created_at: string
 }
@@ -161,8 +162,8 @@ export type Database = {
       events: Table<
         EventRow,
         Pick<EventRow, 'name' | 'starts_at' | 'ends_at'> &
-          Partial<Pick<EventRow, 'id' | 'owner_id' | 'parent_event_id' | 'created_at'>>,
-        Partial<Pick<EventRow, 'name' | 'starts_at' | 'ends_at' | 'parent_event_id'>>
+          Partial<Pick<EventRow, 'id' | 'owner_id' | 'is_all_day' | 'parent_event_id' | 'created_at'>>,
+        Partial<Pick<EventRow, 'name' | 'starts_at' | 'ends_at' | 'is_all_day' | 'parent_event_id'>>
       >
       milestones: Table<
         MilestoneRow,

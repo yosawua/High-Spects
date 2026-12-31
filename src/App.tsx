@@ -10,6 +10,11 @@ import {
 import type { Session } from '@supabase/supabase-js'
 import { APP_TIME_ZONE, currentDateKey, currentMonthKey, dateKey, formatDate, formatDateTime, fromDateTimeInput, toDateTimeInput } from './lib/dates'
 import { clearNetworkFailure, createSupabaseClient, takeNetworkFailure } from './lib/supabase'
+import {
+  buildEventMutationPayload,
+  describeEventMutationError,
+  validateAndBuildEventDates,
+} from './lib/eventSchedule'
 import { applyTheme, getStoredTheme, type ThemeId } from './themes'
 import type {
   EventRow,
@@ -31,6 +36,9 @@ type Screen = 'today' | 'calendar' | 'events' | 'subjects' | 'studyDetail' | 'ec
 type StudyContext = { kind: 'subject'; subjectId: string } | { kind: 'general' }
 type ProjectForm = Pick<ProjectRow, 'name' | 'description' | 'due_at' | 'status'>
 type ProjectPhaseForm = Pick<ProjectPhaseRow, 'name' | 'due_at' | 'status'>
+type EventTaskForm = Pick<TaskRow, 'name' | 'description' | 'due_at' | 'subject_id' | 'event_id'>
+type DayEventForm = Pick<EventRow, 'name' | 'starts_at' | 'ends_at'> &
+  Partial<Pick<EventRow, 'is_all_day'>>
 type StudyFileUpload = Pick<
   StudyFileRow,
   'subject_id' | 'task_id' | 'display_name' | 'object_path' | 'content_type' | 'size_bytes'
@@ -38,6 +46,7 @@ type StudyFileUpload = Pick<
 const STUDY_FILES_BUCKET = 'study-files'
 const PROFILE_AVATARS_BUCKET = 'profile-avatars'
 const MAX_STUDY_FILE_SIZE = 10 * 1024 * 1024
+const DAY_HOUR_HEIGHT = 58
 const ANIMATIONS_STORAGE_KEY = 'high-spects-animations'
 const ALLOWED_STUDY_FILE_TYPES = new Set([
   'application/pdf',
@@ -542,7 +551,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
       return true
     } catch (cause) {
       const failure = describeSupabaseFailure(cause, 'No se pudo guardar el cambio.')
-      setError(failure.message)
+      setError(describeEventMutationError(failure.message))
       if (failure.retryable) {
         setRetryAction(() => () => {
           void runMutation(operation)
@@ -789,8 +798,30 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
           <EventsScreen
             events={events}
             milestones={milestones}
+            tasks={tasks}
             busy={busy}
             onCreateEvent={(form) => runMutation(() => supabase.from('events').insert(form))}
+            onCreateTask={(form) => runMutation(() => supabase.from('tasks').insert(form))}
+            onUpdateTask={(taskId, form) =>
+              runMutation(() => supabase.from('tasks').update(form).eq('id', taskId))
+            }
+            onToggleTask={(task) => {
+              const completed = task.status !== 'completed'
+              void runMutation(() =>
+                supabase
+                  .from('tasks')
+                  .update({
+                    status: completed ? 'completed' : 'pending',
+                    completed_at: completed ? new Date().toISOString() : null,
+                  })
+                  .eq('id', task.id),
+              )
+            }}
+            onDeleteTask={(task) => {
+              if (window.confirm(`¿Eliminar la tarea “${task.name}”?`)) {
+                void runMutation(() => supabase.from('tasks').delete().eq('id', task.id))
+              }
+            }}
             onCreateMilestone={(form) => runMutation(() => supabase.from('milestones').insert(form))}
             onDeleteEvent={(event) => {
               if (window.confirm(`¿Eliminar el evento “${event.name}”?`)) {
@@ -1241,7 +1272,7 @@ function TodayScreen({
                   <span className="agenda-dot aqua" />
                   <div>
                     <strong>{event.name}</strong>
-                    <span>{formatDateTime(event.starts_at)} — {formatDateTime(event.ends_at)}</span>
+                    <span>{formatEventSchedule(event)}</span>
                   </div>
                 </div>
               ))}
@@ -1373,40 +1404,54 @@ function TasksScreen({
 function EventsScreen({
   events,
   milestones,
+  tasks,
   busy,
   onCreateEvent,
+  onCreateTask,
+  onUpdateTask,
+  onToggleTask,
+  onDeleteTask,
   onCreateMilestone,
   onDeleteEvent,
 }: {
   events: EventRow[]
   milestones: MilestoneRow[]
+  tasks: TaskRow[]
   busy: boolean
-  onCreateEvent: (form: {
-    name: string
-    starts_at: string
-    ends_at: string
-    parent_event_id: string | null
-  }) => Promise<boolean>
+  onCreateEvent: (form: DayEventForm & { parent_event_id: string | null }) => Promise<boolean>
+  onCreateTask: (form: EventTaskForm) => Promise<boolean>
+  onUpdateTask: (taskId: string, form: EventTaskForm) => Promise<boolean>
+  onToggleTask: (task: TaskRow) => void
+  onDeleteTask: (task: TaskRow) => void
   onCreateMilestone: (form: { event_id: string; name: string; occurs_at: string }) => Promise<boolean>
   onDeleteEvent: (event: EventRow) => void
 }) {
   const [name, setName] = useState('')
   const [startsAt, setStartsAt] = useState('')
   const [endsAt, setEndsAt] = useState('')
+  const [isAllDay, setIsAllDay] = useState(false)
   const [parentId, setParentId] = useState('')
 
   async function submitEvent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const dates = validateAndBuildEventDates(startsAt, endsAt, isAllDay)
+    if ('error' in dates) {
+      window.alert(dates.error)
+      return
+    }
     const created = await onCreateEvent({
-      name: name.trim(),
-      starts_at: fromDateTimeInput(startsAt),
-      ends_at: fromDateTimeInput(endsAt),
+      ...buildEventMutationPayload({
+        name: name.trim(),
+        ...dates,
+        is_all_day: isAllDay,
+      }),
       parent_event_id: parentId || null,
     })
     if (created) {
       setName('')
       setStartsAt('')
       setEndsAt('')
+      setIsAllDay(false)
       setParentId('')
     }
   }
@@ -1420,14 +1465,14 @@ function EventsScreen({
             Nombre
             <input maxLength={160} onChange={(event) => setName(event.target.value)} required value={name} />
           </label>
-          <label>
-            Inicio
-            <input onChange={(event) => setStartsAt(event.target.value)} required type="datetime-local" value={startsAt} />
-          </label>
-          <label>
-            Fin
-            <input onChange={(event) => setEndsAt(event.target.value)} required type="datetime-local" value={endsAt} />
-          </label>
+          <EventScheduleFields
+            startsAt={startsAt}
+            endsAt={endsAt}
+            isAllDay={isAllDay}
+            onStartsAtChange={setStartsAt}
+            onEndsAtChange={setEndsAt}
+            onAllDayChange={setIsAllDay}
+          />
           <label>
             Evento padre <span className="optional">opcional</span>
             <select onChange={(event) => setParentId(event.target.value)} value={parentId}>
@@ -1444,7 +1489,7 @@ function EventsScreen({
       </section>
 
       <section className="panel">
-        <PanelHeading title="Eventos e hitos" count={events.length} />
+        <PanelHeading title="Eventos, tareas e hitos" count={events.length} />
         {events.length ? (
           <div className="event-list">
             {events.map((event) => (
@@ -1452,15 +1497,20 @@ function EventsScreen({
                 event={event}
                 events={events}
                 milestones={milestones.filter((item) => item.event_id === event.id)}
+                tasks={tasks.filter((task) => task.event_id === event.id && task.status !== 'cancelled')}
                 busy={busy}
                 key={event.id}
+                onCreateTask={onCreateTask}
+                onUpdateTask={onUpdateTask}
+                onToggleTask={onToggleTask}
+                onDeleteTask={onDeleteTask}
                 onCreateMilestone={onCreateMilestone}
                 onDelete={() => onDeleteEvent(event)}
               />
             ))}
           </div>
         ) : (
-          <EmptyState title="Sin eventos" detail="Crea un evento y agrega sus hitos." />
+          <EmptyState title="Sin eventos" detail="Crea un evento y agrega sus tareas e hitos." />
         )}
       </section>
     </div>
@@ -1471,19 +1521,33 @@ function EventCard({
   event,
   events,
   milestones,
+  tasks,
   busy,
+  onCreateTask,
+  onUpdateTask,
+  onToggleTask,
+  onDeleteTask,
   onCreateMilestone,
   onDelete,
 }: {
   event: EventRow
   events: EventRow[]
   milestones: MilestoneRow[]
+  tasks: TaskRow[]
   busy: boolean
+  onCreateTask: (form: EventTaskForm) => Promise<boolean>
+  onUpdateTask: (taskId: string, form: EventTaskForm) => Promise<boolean>
+  onToggleTask: (task: TaskRow) => void
+  onDeleteTask: (task: TaskRow) => void
   onCreateMilestone: (form: { event_id: string; name: string; occurs_at: string }) => Promise<boolean>
   onDelete: () => void
 }) {
   const [milestoneName, setMilestoneName] = useState('')
   const [occursAt, setOccursAt] = useState('')
+  const [taskName, setTaskName] = useState('')
+  const [taskDescription, setTaskDescription] = useState('')
+  const [taskDueAt, setTaskDueAt] = useState(() => toDateTimeInput(event.starts_at))
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
 
   async function submitMilestone(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault()
@@ -1498,6 +1562,34 @@ function EventCard({
     }
   }
 
+  async function submitTask(formEvent: FormEvent<HTMLFormElement>) {
+    formEvent.preventDefault()
+    const task = tasks.find((item) => item.id === editingTaskId)
+    const form: EventTaskForm = {
+      name: taskName.trim(),
+      description: taskDescription.trim() || null,
+      due_at: taskDueAt ? fromDateTimeInput(taskDueAt) : null,
+      subject_id: task?.subject_id ?? null,
+      event_id: event.id,
+    }
+    const saved = editingTaskId
+      ? await onUpdateTask(editingTaskId, form)
+      : await onCreateTask(form)
+    if (saved) {
+      setEditingTaskId(null)
+      setTaskName('')
+      setTaskDescription('')
+      setTaskDueAt(toDateTimeInput(event.starts_at))
+    }
+  }
+
+  function editTask(task: TaskRow) {
+    setEditingTaskId(task.id)
+    setTaskName(task.name)
+    setTaskDescription(task.description ?? '')
+    setTaskDueAt(task.due_at ? toDateTimeInput(task.due_at) : '')
+  }
+
   const parent = event.parent_event_id ? events.find((item) => item.id === event.parent_event_id) : undefined
 
   return (
@@ -1506,19 +1598,82 @@ function EventCard({
         <div>
           <span className="eyebrow">{parent ? `DENTRO DE ${parent.name}` : 'EVENTO'}</span>
           <h3>{event.name}</h3>
-          <p>{formatDateTime(event.starts_at)} — {formatDateTime(event.ends_at)}</p>
+          <p>{formatEventSchedule(event)}</p>
         </div>
         <button className="icon-button" aria-label={`Eliminar ${event.name}`} onClick={onDelete} type="button">×</button>
       </div>
-      <div className="milestone-list">
-        {milestones.map((milestone) => (
-          <div className="milestone-row" key={milestone.id}>
-            <span className="agenda-dot gold" />
-            <strong>{milestone.name}</strong>
-            <span>{formatDateTime(milestone.occurs_at)}</span>
+      <section className="event-associated-items">
+        <h4>Tareas del evento</h4>
+        {tasks.length ? (
+          <div className="event-task-list">
+            {tasks.map((task) => (
+              <TaskRowView
+                key={task.id}
+                task={task}
+                busy={busy}
+                onToggle={() => onToggleTask(task)}
+                onEdit={() => editTask(task)}
+                onDelete={() => onDeleteTask(task)}
+              />
+            ))}
           </div>
-        ))}
-      </div>
+        ) : (
+          <p className="event-empty-list">Este evento todavía no tiene tareas.</p>
+        )}
+        <form className="event-task-form" onSubmit={(formEvent) => void submitTask(formEvent)}>
+          <input
+            aria-label="Nombre de la tarea del evento"
+            maxLength={160}
+            onChange={(formEvent) => setTaskName(formEvent.target.value)}
+            placeholder="Nueva tarea"
+            required
+            value={taskName}
+          />
+          <input
+            aria-label="Descripción de la tarea del evento"
+            maxLength={500}
+            onChange={(formEvent) => setTaskDescription(formEvent.target.value)}
+            placeholder="Descripción (opcional)"
+            value={taskDescription}
+          />
+          <input
+            aria-label="Fecha y hora límite de la tarea del evento"
+            onChange={(formEvent) => setTaskDueAt(formEvent.target.value)}
+            type="datetime-local"
+            value={taskDueAt}
+          />
+          <button className="secondary-button" disabled={busy || !taskName.trim()} type="submit">
+            {editingTaskId ? 'Guardar tarea' : 'Añadir tarea'}
+          </button>
+          {editingTaskId && (
+            <button
+              className="text-button"
+              disabled={busy}
+              onClick={() => {
+                setEditingTaskId(null)
+                setTaskName('')
+                setTaskDescription('')
+                setTaskDueAt(toDateTimeInput(event.starts_at))
+              }}
+              type="button"
+            >
+              Cancelar edición
+            </button>
+          )}
+        </form>
+      </section>
+      <section className="event-associated-items">
+        <h4>Hitos / partes</h4>
+        <div className="milestone-list">
+          {milestones.map((milestone) => (
+            <div className="milestone-row" key={milestone.id}>
+              <span className="agenda-dot gold" />
+              <strong>{milestone.name}</strong>
+              <span>{formatDateTime(milestone.occurs_at)}</span>
+            </div>
+          ))}
+        </div>
+      </section>
       <form className="milestone-form" onSubmit={(formEvent) => void submitMilestone(formEvent)}>
         <input
           aria-label="Nombre del hito"
@@ -1541,6 +1696,67 @@ function EventCard({
       </form>
     </article>
   )
+}
+
+function EventScheduleFields({
+  startsAt,
+  endsAt,
+  isAllDay,
+  onStartsAtChange,
+  onEndsAtChange,
+  onAllDayChange,
+}: {
+  startsAt: string
+  endsAt: string
+  isAllDay: boolean
+  onStartsAtChange: (value: string) => void
+  onEndsAtChange: (value: string) => void
+  onAllDayChange: (value: boolean) => void
+}) {
+  return (
+    <>
+      <label className="event-all-day-toggle">
+        <input checked={isAllDay} onChange={(event) => onAllDayChange(event.target.checked)} type="checkbox" />
+        Todo el día
+      </label>
+      <label>
+        {isAllDay ? 'Fecha de inicio' : 'Inicio'}
+        <input
+          onChange={(event) => onStartsAtChange(
+            isAllDay ? `${event.target.value}T${startsAt.slice(11, 16) || '09:00'}` : event.target.value,
+          )}
+          required
+          type={isAllDay ? 'date' : 'datetime-local'}
+          value={isAllDay ? startsAt.slice(0, 10) : startsAt}
+        />
+      </label>
+      <label>
+        {isAllDay ? 'Fecha de fin' : 'Fin'}
+        <input
+          min={isAllDay ? startsAt.slice(0, 10) || undefined : startsAt || undefined}
+          onChange={(event) => onEndsAtChange(
+            isAllDay ? `${event.target.value}T${endsAt.slice(11, 16) || '10:00'}` : event.target.value,
+          )}
+          required
+          type={isAllDay ? 'date' : 'datetime-local'}
+          value={isAllDay ? endsAt.slice(0, 10) : endsAt}
+        />
+      </label>
+    </>
+  )
+}
+
+function formatEventSchedule(event: EventRow) {
+  const startDateKey = dateKey(event.starts_at)
+  const endDateKey = dateKey(event.ends_at)
+  if (event.is_all_day) {
+    const dateRange = startDateKey === endDateKey
+      ? formatDate(new Date(`${startDateKey}T18:00:00.000Z`))
+      : `${formatDate(new Date(`${startDateKey}T18:00:00.000Z`))} — ${formatDate(new Date(`${endDateKey}T18:00:00.000Z`))}`
+    return `${dateRange} · Todo el día`
+  }
+  const timeRange = `${formatDateTime(event.starts_at)} — ${formatDateTime(event.ends_at)}`
+  return startDateKey === endDateKey ? timeRange : `${timeRange} · Varios días`
 }
 
 function SubjectsScreen({
@@ -2323,14 +2539,61 @@ function formatFileSize(bytes: number) {
 }
 
 type DayTaskForm = Pick<TaskRow, 'name' | 'description' | 'due_at'>
-type DayEventForm = Pick<EventRow, 'name' | 'starts_at' | 'ends_at'>
 type DayReminderForm = Pick<ReminderRow, 'task_id' | 'milestone_id' | 'remind_at'>
 
 type CalendarDayEntry =
   | { kind: 'task'; item: TaskRow; time: string }
-  | { kind: 'event'; item: EventRow; time: string }
   | { kind: 'milestone'; item: MilestoneRow; time: string }
   | { kind: 'reminder'; item: ReminderRow; time: string }
+
+type TimedEventPlacement = {
+  event: EventRow
+  startMinute: number
+  endMinute: number
+  lane: number
+  laneCount: number
+}
+
+function layoutTimedEvents(
+  events: Array<{ event: EventRow; startMinute: number; endMinute: number }>,
+): TimedEventPlacement[] {
+  const sorted = [...events].sort(
+    (first, second) => first.startMinute - second.startMinute || second.endMinute - first.endMinute,
+  )
+  const groups: typeof sorted[] = []
+  let group: typeof sorted = []
+  let groupEnd = -1
+  for (const event of sorted) {
+    if (group.length && event.startMinute >= groupEnd) {
+      groups.push(group)
+      group = []
+      groupEnd = -1
+    }
+    group.push(event)
+    groupEnd = Math.max(groupEnd, event.endMinute)
+  }
+  if (group.length) groups.push(group)
+
+  return groups.flatMap((overlapGroup) => {
+    const laneEnds: number[] = []
+    const positioned = overlapGroup.map((event) => {
+      let lane = laneEnds.findIndex((endMinute) => endMinute <= event.startMinute)
+      if (lane === -1) {
+        lane = laneEnds.length
+        laneEnds.push(event.endMinute)
+      } else {
+        laneEnds[lane] = event.endMinute
+      }
+      return { ...event, lane }
+    })
+    return positioned.map((event) => ({ ...event, laneCount: laneEnds.length }))
+  })
+}
+
+function minutesFromTime(value: string) {
+  const [hours, minutes] = value.split(':').map(Number)
+  return hours * 60 + minutes
+}
 
 function CalendarScreen({
   tasks,
@@ -2560,8 +2823,12 @@ function CalendarScreen({
                   >
                     <span className="day-number">{day.getUTCDate()}</span>
                     <span className="day-items">
-                      {dayEvents.map((event) => (
-                        <span className="calendar-entry event-entry" key={`event-${event.id}`} title={event.name}>
+                        {dayEvents.map((event) => (
+                          <span
+                            className={`calendar-entry event-entry${event.is_all_day || dateKey(event.starts_at) !== dateKey(event.ends_at) ? ' event-entry-banner' : ''}`}
+                            key={`event-${event.id}`}
+                            title={`${event.name} · ${formatEventSchedule(event)}`}
+                          >
                           {event.name}
                         </span>
                       ))}
@@ -2688,6 +2955,7 @@ function DayPanel({
   const [description, setDescription] = useState('')
   const [startsAt, setStartsAt] = useState(`${date}T09:00`)
   const [endsAt, setEndsAt] = useState(`${date}T10:00`)
+  const [isAllDay, setIsAllDay] = useState(false)
   const [targetKind, setTargetKind] = useState<'task' | 'milestone'>('task')
   const [targetId, setTargetId] = useState('')
   const availableTasks = tasks.filter((task) => task.status !== 'cancelled' && task.status !== 'completed')
@@ -2695,17 +2963,24 @@ function DayPanel({
   const eventById = new Map(events.map((event) => [event.id, event]))
   const taskById = new Map(tasks.map((task) => [task.id, task]))
   const milestoneById = new Map(milestones.map((milestone) => [milestone.id, milestone]))
+  const dayEvents = events.filter(
+    (event) => dateKey(event.starts_at) <= date && dateKey(event.ends_at) >= date,
+  )
+  const bannerEvents = dayEvents.filter(
+    (event) => event.is_all_day || dateKey(event.starts_at) !== dateKey(event.ends_at),
+  )
+  const timedEvents = dayEvents.filter(
+    (event) => !event.is_all_day && dateKey(event.starts_at) === dateKey(event.ends_at),
+  )
+  const timedEventPlacements = layoutTimedEvents(timedEvents.map((event) => ({
+    event,
+    startMinute: minutesFromTime(toDateTimeInput(event.starts_at).slice(11, 16)),
+    endMinute: minutesFromTime(toDateTimeInput(event.ends_at).slice(11, 16)),
+  })))
   const entries: CalendarDayEntry[] = [
     ...tasks
       .filter((task) => task.due_at && dateKey(task.due_at) === date && task.status !== 'cancelled')
       .map((item) => ({ kind: 'task' as const, item, time: toDateTimeInput(item.due_at).slice(11, 16) })),
-    ...events
-      .filter((event) => dateKey(event.starts_at) <= date && dateKey(event.ends_at) >= date)
-      .map((item) => ({
-        kind: 'event' as const,
-        item,
-        time: dateKey(item.starts_at) === date ? toDateTimeInput(item.starts_at).slice(11, 16) : '00:00',
-      })),
     ...milestones
       .filter((milestone) => dateKey(milestone.occurs_at) === date)
       .map((item) => ({ kind: 'milestone' as const, item, time: toDateTimeInput(item.occurs_at).slice(11, 16) })),
@@ -2734,6 +3009,7 @@ function DayPanel({
     setDescription('')
     setStartsAt(`${date}T09:00`)
     setEndsAt(`${date}T10:00`)
+    setIsAllDay(false)
     const firstTask = availableTasks[0]
     const firstMilestone = milestones[0]
     setTargetKind(firstTask ? 'task' : 'milestone')
@@ -2747,16 +3023,21 @@ function DayPanel({
       setName(entry.item.name)
       setDescription(entry.item.description ?? '')
       setStartsAt(entry.item.due_at ? toDateTimeInput(entry.item.due_at) : `${date}T09:00`)
-    } else if (entry.kind === 'event') {
-      setName(entry.item.name)
-      setStartsAt(toDateTimeInput(entry.item.starts_at))
-      setEndsAt(toDateTimeInput(entry.item.ends_at))
     } else if (entry.kind === 'reminder') {
       setStartsAt(toDateTimeInput(entry.item.remind_at))
       const nextTargetKind = entry.item.task_id ? 'task' : 'milestone'
       setTargetKind(nextTargetKind)
       setTargetId(entry.item.task_id ?? entry.item.milestone_id ?? '')
     }
+  }
+
+  function startEditEvent(event: EventRow) {
+    setFormKind('event')
+    setEditingId(event.id)
+    setName(event.name)
+    setStartsAt(toDateTimeInput(event.starts_at))
+    setEndsAt(toDateTimeInput(event.ends_at))
+    setIsAllDay(event.is_all_day)
   }
 
   async function saveEntry(event: FormEvent<HTMLFormElement>) {
@@ -2770,11 +3051,16 @@ function DayPanel({
       }
       saved = editingId ? await onUpdateTask(editingId, form) : await onCreateTask(form)
     } else if (formKind === 'event') {
-      const form: DayEventForm = {
-        name: name.trim(),
-        starts_at: fromDateTimeInput(startsAt),
-        ends_at: fromDateTimeInput(endsAt),
+      const dates = validateAndBuildEventDates(startsAt, endsAt, isAllDay)
+      if ('error' in dates) {
+        window.alert(dates.error)
+        return
       }
+      const form = buildEventMutationPayload({
+        name: name.trim(),
+        ...dates,
+        is_all_day: isAllDay,
+      }, editingId ? events.find((item) => item.id === editingId) : undefined)
       saved = editingId
         ? await onUpdateEvent(editingId, form)
         : await onCreateEvent({ ...form, parent_event_id: null })
@@ -2826,6 +3112,23 @@ function DayPanel({
         </header>
 
         <div className="day-panel-content">
+          {bannerEvents.length > 0 && (
+            <div aria-label="Eventos de todo el día o de varios días" className="day-event-banners">
+              {bannerEvents.map((event) => (
+                <article className="day-event-banner" key={event.id}>
+                  <div className="day-event-banner-copy">
+                    <span className="eyebrow">{event.is_all_day ? 'TODO EL DÍA' : 'VARIOS DÍAS'}</span>
+                    <strong>{event.name}</strong>
+                    <span>{formatEventSchedule(event)}</span>
+                  </div>
+                  <div className="day-entry-buttons">
+                    <button disabled={busy} onClick={() => startEditEvent(event)} type="button">Editar</button>
+                    <button disabled={busy} onClick={() => onDeleteEvent(event)} type="button">Borrar</button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
           <div className="day-panel-actions">
             <button className="primary-button" disabled={busy} onClick={() => startCreate('task')} type="button">
               + Tarea
@@ -2869,8 +3172,14 @@ function DayPanel({
               {formKind === 'event' && (
                 <>
                   <label>Nombre<input maxLength={160} onChange={(event) => setName(event.target.value)} required value={name} /></label>
-                  <label>Inicio<input onChange={(event) => setStartsAt(event.target.value)} required type="datetime-local" value={startsAt} /></label>
-                  <label>Fin<input onChange={(event) => setEndsAt(event.target.value)} required type="datetime-local" value={endsAt} /></label>
+                  <EventScheduleFields
+                    startsAt={startsAt}
+                    endsAt={endsAt}
+                    isAllDay={isAllDay}
+                    onStartsAtChange={setStartsAt}
+                    onEndsAtChange={setEndsAt}
+                    onAllDayChange={setIsAllDay}
+                  />
                 </>
               )}
               {formKind === 'reminder' && (
@@ -2908,81 +3217,128 @@ function DayPanel({
             </form>
           )}
 
-          <div className="day-timeline">
-            {Array.from({ length: 24 }, (_, hour) => {
-              const hourLabel = `${String(hour).padStart(2, '0')}:00`
-              const hourEntries = entries.filter((entry) => Number(entry.time.slice(0, 2)) === hour)
-              return (
-                <div className="day-hour" key={hour}>
-                  <span className="day-hour-label">{hourLabel}</span>
-                  <div className="day-hour-lane">
-                    {hourEntries.map((entry) => {
-                      if (entry.kind === 'task') {
-                        const completed = entry.item.status === 'completed'
-                        return (
-                          <article className={`day-entry day-task${completed ? ' is-complete' : ''}`} key={`task-${entry.item.id}`}>
-                            <div className="day-entry-copy">
-                              <span className="day-entry-time">{entry.time}</span>
-                              <strong>{entry.item.name}</strong>
-                              {entry.item.description && <p>{entry.item.description}</p>}
-                            </div>
-                            <div className="day-entry-buttons">
-                              <button disabled={busy} onClick={() => onToggleTask(entry.item)} type="button">{completed ? 'Reabrir' : 'Completar'}</button>
-                              <button disabled={busy} onClick={() => startEdit(entry)} type="button">Editar</button>
-                              <button disabled={busy} onClick={() => onDeleteTask(entry.item)} type="button">Borrar</button>
-                            </div>
-                          </article>
-                        )
-                      }
-                      if (entry.kind === 'event') {
-                        return (
-                          <article className="day-entry day-event" key={`event-${entry.item.id}`}>
-                            <div className="day-entry-copy">
-                              <span className="day-entry-time">{entry.time}</span>
-                              <strong>{entry.item.name}</strong>
-                              <p>{formatDateTime(entry.item.starts_at)} — {formatDateTime(entry.item.ends_at)}</p>
-                            </div>
-                            <div className="day-entry-buttons">
-                              <button disabled={busy} onClick={() => startEdit(entry)} type="button">Editar</button>
-                              <button disabled={busy} onClick={() => onDeleteEvent(entry.item)} type="button">Borrar</button>
-                            </div>
-                          </article>
-                        )
-                      }
-                      if (entry.kind === 'milestone') {
-                        return (
-                          <article className="day-entry day-milestone" key={`milestone-${entry.item.id}`}>
-                            <div className="day-entry-copy">
-                              <span className="day-entry-time">{entry.time}</span>
-                              <strong>{entry.item.name}</strong>
-                              <p>{eventById.get(entry.item.event_id)?.name ?? 'Hito'}</p>
-                            </div>
-                          </article>
-                        )
-                      }
-                      const reminderTarget = entry.item.task_id
-                        ? taskById.get(entry.item.task_id)?.name ?? 'Tarea'
-                        : milestoneById.get(entry.item.milestone_id ?? '')?.name ?? 'Hito'
-                      return (
-                        <article className={`day-entry day-reminder${entry.item.completed_at ? ' is-complete' : ''}`} key={`reminder-${entry.item.id}`}>
-                          <div className="day-entry-copy">
-                            <span className="day-entry-time">{entry.time}</span>
-                            <strong>Recordatorio</strong>
-                            <p>{reminderTarget}</p>
-                          </div>
-                          <div className="day-entry-buttons">
-                            <button disabled={busy} onClick={() => onToggleReminder(entry.item)} type="button">{entry.item.completed_at ? 'Reabrir' : 'Completar'}</button>
-                            <button disabled={busy} onClick={() => startEdit(entry)} type="button">Editar</button>
-                            <button disabled={busy} onClick={() => onDeleteReminder(entry.item)} type="button">Borrar</button>
-                          </div>
-                        </article>
-                      )
-                    })}
-                  </div>
+          {timedEventPlacements.length > 0 && (
+            <section className="day-scheduled-events">
+              <h3>Eventos con horario</h3>
+              <div className="day-event-schedule">
+                <div className="day-event-hour-labels">
+                  {Array.from({ length: 24 }, (_, hour) => (
+                    <span key={hour} style={{ top: `${hour * DAY_HOUR_HEIGHT}px` }}>
+                      {String(hour).padStart(2, '0')}:00
+                    </span>
+                  ))}
                 </div>
-              )
-            })}
-          </div>
+                <div className="day-event-grid">
+                  {Array.from({ length: 24 }, (_, hour) => (
+                    <span
+                      aria-hidden="true"
+                      className="day-event-hour-line"
+                      key={hour}
+                      style={{ top: `${hour * DAY_HOUR_HEIGHT}px` }}
+                    />
+                  ))}
+                  {timedEventPlacements.map((placement) => {
+                    const startTime = toDateTimeInput(placement.event.starts_at).slice(11, 16)
+                    const endTime = toDateTimeInput(placement.event.ends_at).slice(11, 16)
+                    const top = placement.startMinute * DAY_HOUR_HEIGHT / 60
+                    const height = Math.min(
+                      24 * DAY_HOUR_HEIGHT - top,
+                      Math.max(24, (placement.endMinute - placement.startMinute) * DAY_HOUR_HEIGHT / 60),
+                    )
+                    return (
+                      <article
+                        className="day-scheduled-event"
+                        key={placement.event.id}
+                        style={{
+                          top: `${top}px`,
+                          height: `${height}px`,
+                          left: `${placement.lane * 100 / placement.laneCount}%`,
+                          width: `calc(${100 / placement.laneCount}% - 4px)`,
+                        }}
+                      >
+                        <button
+                          className="day-scheduled-event-main"
+                          disabled={busy}
+                          onClick={() => startEditEvent(placement.event)}
+                          title={`${placement.event.name} · ${startTime}–${endTime}`}
+                          type="button"
+                        >
+                          <strong>{placement.event.name}</strong>
+                          <span>{startTime}–{endTime}</span>
+                        </button>
+                        <button
+                          aria-label={`Borrar ${placement.event.name}`}
+                          className="day-scheduled-event-delete"
+                          disabled={busy}
+                          onClick={() => onDeleteEvent(placement.event)}
+                          type="button"
+                        >
+                          ×
+                        </button>
+                      </article>
+                    )
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
+
+          <section className="day-agenda">
+            <h3>Tareas, hitos y recordatorios</h3>
+            {entries.length ? (
+              <div className="day-agenda-list">
+                {entries.map((entry) => {
+                  if (entry.kind === 'task') {
+                    const completed = entry.item.status === 'completed'
+                    return (
+                      <article className={`day-entry day-task${completed ? ' is-complete' : ''}`} key={`task-${entry.item.id}`}>
+                        <div className="day-entry-copy">
+                          <span className="day-entry-time">{entry.time}</span>
+                          <strong>{entry.item.name}</strong>
+                          {entry.item.description && <p>{entry.item.description}</p>}
+                        </div>
+                        <div className="day-entry-buttons">
+                          <button disabled={busy} onClick={() => onToggleTask(entry.item)} type="button">{completed ? 'Reabrir' : 'Completar'}</button>
+                          <button disabled={busy} onClick={() => startEdit(entry)} type="button">Editar</button>
+                          <button disabled={busy} onClick={() => onDeleteTask(entry.item)} type="button">Borrar</button>
+                        </div>
+                      </article>
+                    )
+                  }
+                  if (entry.kind === 'milestone') {
+                    return (
+                      <article className="day-entry day-milestone" key={`milestone-${entry.item.id}`}>
+                        <div className="day-entry-copy">
+                          <span className="day-entry-time">{entry.time}</span>
+                          <strong>{entry.item.name}</strong>
+                          <p>{eventById.get(entry.item.event_id)?.name ?? 'Hito'}</p>
+                        </div>
+                      </article>
+                    )
+                  }
+                  const reminderTarget = entry.item.task_id
+                    ? taskById.get(entry.item.task_id)?.name ?? 'Tarea'
+                    : milestoneById.get(entry.item.milestone_id ?? '')?.name ?? 'Hito'
+                  return (
+                    <article className={`day-entry day-reminder${entry.item.completed_at ? ' is-complete' : ''}`} key={`reminder-${entry.item.id}`}>
+                      <div className="day-entry-copy">
+                        <span className="day-entry-time">{entry.time}</span>
+                        <strong>Recordatorio</strong>
+                        <p>{reminderTarget}</p>
+                      </div>
+                      <div className="day-entry-buttons">
+                        <button disabled={busy} onClick={() => onToggleReminder(entry.item)} type="button">{entry.item.completed_at ? 'Reabrir' : 'Completar'}</button>
+                        <button disabled={busy} onClick={() => startEdit(entry)} type="button">Editar</button>
+                        <button disabled={busy} onClick={() => onDeleteReminder(entry.item)} type="button">Borrar</button>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            ) : (
+              <p className="day-agenda-empty">No hay tareas, hitos ni recordatorios para este día.</p>
+            )}
+          </section>
         </div>
       </motion.section>
     </motion.div>
@@ -2994,12 +3350,14 @@ function TaskRowView({
   subject,
   busy,
   onToggle,
+  onEdit,
   onDelete,
 }: {
   task: TaskRow
   subject?: SubjectRow
   busy: boolean
   onToggle: () => void
+  onEdit?: () => void
   onDelete?: () => void
 }) {
   const isComplete = task.status === 'completed'
@@ -3038,6 +3396,11 @@ function TaskRowView({
           {overdue && <span className="status-pill late-label">Vencida</span>}
         </div>
       </div>
+      {onEdit && (
+        <button className="text-button" disabled={busy} onClick={onEdit} type="button">
+          Editar
+        </button>
+      )}
       {onDelete && (
         <button className="icon-button" aria-label={`Eliminar ${task.name}`} onClick={onDelete} type="button">×</button>
       )}

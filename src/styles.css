@@ -2028,6 +2028,58 @@ input[type='color'] {
   font-size: 11px;
 }
 
+.event-associated-items {
+  margin-top: 18px;
+}
+
+.event-associated-items h4 {
+  margin: 0 0 9px;
+  color: var(--color-text-strong);
+  font-family: var(--font-display);
+  font-size: 12px;
+}
+
+.event-empty-list {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.event-task-list .task-row {
+  padding: 9px 0;
+}
+
+.event-task-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 11px;
+}
+
+.event-task-form input,
+.event-task-form button {
+  min-height: 36px;
+  font-size: 11px;
+}
+
+.event-task-form button {
+  grid-column: 1 / -1;
+}
+
+.event-all-day-toggle {
+  display: flex !important;
+  min-height: 38px;
+  align-items: center;
+  gap: 8px !important;
+}
+
+.event-all-day-toggle input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
 .milestone-list {
   display: grid;
   gap: 10px;
@@ -2342,6 +2394,10 @@ input[type='color'] {
   color: var(--color-accent-strong);
 }
 
+.event-entry-banner {
+  border-left: 2px solid var(--color-highlight);
+}
+
 .milestone-entry {
   background: var(--color-highlight-soft);
   color: var(--color-highlight);
@@ -2426,6 +2482,160 @@ input[type='color'] {
   margin-bottom: 14px;
 }
 
+.day-event-banners {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.day-event-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+  border: var(--border-width-thin) solid var(--color-highlight-soft);
+  border-left: 3px solid var(--color-highlight);
+  border-radius: var(--radius-medium);
+  background: var(--color-highlight-soft);
+}
+
+.day-event-banner-copy {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.day-event-banner-copy strong {
+  overflow-wrap: anywhere;
+  color: var(--color-text-strong);
+  font-size: 12px;
+}
+
+.day-event-banner-copy > span:last-child {
+  color: var(--color-text-subtle);
+  font-size: 10px;
+}
+
+.day-scheduled-events,
+.day-agenda {
+  margin-top: 20px;
+}
+
+.day-scheduled-events h3,
+.day-agenda h3 {
+  margin: 0 0 10px;
+  color: var(--color-text-strong);
+  font-family: var(--font-display);
+  font-size: 13px;
+}
+
+.day-event-schedule {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  height: 1392px;
+}
+
+.day-event-hour-labels {
+  position: relative;
+  height: 1392px;
+}
+
+.day-event-hour-labels span {
+  position: absolute;
+  right: 9px;
+  color: var(--color-dim);
+  font-size: 10px;
+  transform: translateY(-50%);
+}
+
+.day-event-grid {
+  position: relative;
+  height: 1392px;
+  border-left: var(--border-width-thin) solid var(--color-border-strong);
+}
+
+.day-event-hour-line {
+  position: absolute;
+  right: 0;
+  left: 0;
+  border-top: var(--border-width-thin) solid var(--color-border-soft);
+  pointer-events: none;
+}
+
+.day-scheduled-event {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  border: var(--border-width-thin) solid var(--color-secondary);
+  border-left: 3px solid var(--color-secondary);
+  border-radius: var(--radius-small);
+  background: var(--color-event-card);
+  box-shadow: var(--shadow-none);
+}
+
+.day-scheduled-event-main {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  align-content: start;
+  gap: 3px;
+  overflow: hidden;
+  padding: 5px 22px 5px 7px;
+  border: 0;
+  background: var(--color-transparent);
+  cursor: pointer;
+  text-align: left;
+}
+
+.day-scheduled-event-main strong,
+.day-scheduled-event-main span {
+  overflow: hidden;
+  color: var(--color-text-strong);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.day-scheduled-event-main span {
+  color: var(--color-secondary);
+  font-size: 9px;
+}
+
+.day-scheduled-event-delete {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  display: grid;
+  width: 19px;
+  height: 19px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: var(--color-transparent);
+  color: var(--color-muted);
+  cursor: pointer;
+  font-size: 15px;
+}
+
+.day-scheduled-event-delete:hover {
+  color: var(--color-danger);
+}
+
+.day-agenda-list {
+  display: grid;
+  gap: 8px;
+}
+
+.day-agenda-empty {
+  margin: 0;
+  padding: 11px 0;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
 .day-panel-actions button,
 .day-form-buttons button {
   min-height: 36px;
@@ -2487,33 +2697,6 @@ input[type='color'] {
   margin-top: 3px;
 }
 
-.day-timeline {
-  border-left: var(--border-width-thin) solid var(--color-border-strong);
-}
-
-.day-hour {
-  display: grid;
-  grid-template-columns: 58px minmax(0, 1fr);
-  min-height: 58px;
-}
-
-.day-hour-label {
-  padding: 8px 10px 0 0;
-  color: var(--color-dim);
-  font-size: 10px;
-  text-align: right;
-}
-
-.day-hour-lane {
-  display: grid;
-  align-content: start;
-  gap: 7px;
-  min-width: 0;
-  min-height: 58px;
-  padding: 6px 0 7px 12px;
-  border-bottom: var(--border-width-thin) solid var(--color-border-soft);
-}
-
 .day-entry {
   display: flex;
   min-width: 0;
@@ -2530,10 +2713,6 @@ input[type='color'] {
 
 .day-task {
   border-left-color: var(--color-accent);
-}
-
-.day-event {
-  border-left-color: var(--color-secondary);
 }
 
 .day-milestone {

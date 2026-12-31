@@ -32,9 +32,18 @@ npm run build
 ## Fase 3
 
 El calendario abre una vista de día al seleccionar una fecha. Incluye tareas, eventos, hitos y
-recordatorios en una línea horaria; tareas, eventos y recordatorios se pueden editar y borrar, y
-las tareas y recordatorios se pueden completar. Antes de usar recordatorios, aplica la migración
-`20261230224500_day_view_reminders.sql` en Supabase.
+recordatorios; los eventos con horario ocupan su duración real y los eventos de todo el día o de
+varios días aparecen como franjas en cada fecha correspondiente. Los eventos con horario
+encimados se muestran lado a lado. Cada evento puede tener sus propias tareas e hitos (partes),
+además de las tareas normales del día. Tareas, eventos y recordatorios se pueden editar y borrar,
+y las tareas y recordatorios se pueden completar.
+
+Antes de usar recordatorios, aplica la migración `20261230224500_day_view_reminders.sql` en
+Supabase. Para habilitar eventos de todo el día, aplica también
+`supabase/migrations/20261231223700_event_schedule_and_tasks.sql`, después de las migraciones
+anteriores. Es aditiva: agrega `events.is_all_day` con valor predeterminado `false`, sin actualizar
+ni eliminar eventos existentes. Puedes ejecutar el archivo completo desde el SQL Editor o, con
+Supabase CLI vinculado al proyecto correcto, ejecutar `supabase db push`.
 
 ## Fase 4: Estudios, proyectos y archivos
 
