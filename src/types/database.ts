@@ -64,6 +64,17 @@ export type ProjectRow = {
   updated_at: string
 }
 
+export type ProjectPhaseRow = {
+  id: string
+  owner_id: string
+  project_id: string
+  name: string
+  due_at: string | null
+  status: ProjectStatus
+  created_at: string
+  updated_at: string
+}
+
 export type StudyFileRow = {
   id: string
   owner_id: string
@@ -151,6 +162,12 @@ export type Database = {
         Pick<ProjectRow, 'subject_id' | 'name'> &
           Partial<Pick<ProjectRow, 'id' | 'owner_id' | 'description' | 'due_at' | 'status' | 'created_at' | 'updated_at'>>,
         Partial<Pick<ProjectRow, 'name' | 'description' | 'due_at' | 'status' | 'updated_at'>>
+      >
+      project_phases: Table<
+        ProjectPhaseRow,
+        Pick<ProjectPhaseRow, 'project_id' | 'name'> &
+          Partial<Pick<ProjectPhaseRow, 'id' | 'owner_id' | 'due_at' | 'status' | 'created_at' | 'updated_at'>>,
+        Partial<Pick<ProjectPhaseRow, 'name' | 'due_at' | 'status' | 'updated_at'>>
       >
       study_files: Table<
         StudyFileRow,

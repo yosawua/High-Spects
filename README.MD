@@ -65,3 +65,14 @@ Para habilitar esta fase sin borrar ni modificar los datos existentes:
 4. Recarga la aplicación. Si la migración todavía no está aplicada, las tareas
    y funciones existentes siguen disponibles, y Proyectos/Archivos muestran que
    falta aplicarla.
+
+### Fases opcionales de proyecto
+
+Cada proyecto puede tener cero o más fases con nombre, fecha límite opcional y
+estado pendiente, en progreso o completado. El porcentaje de avance se calcula
+con las fases completadas. Esta ampliación no cambia la migración anterior ni
+los datos existentes: aplica después
+`supabase/migrations/20261230233700_project_phases.sql` desde el SQL Editor
+(contenido completo del archivo) o con `supabase db push` desde el proyecto
+correctamente vinculado. La tabla nueva tiene RLS por usuario y se elimina en
+cascada solo cuando se elimina su proyecto.

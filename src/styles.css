@@ -1114,6 +1114,132 @@ input[type='color'] {
   font-size: 11px;
 }
 
+.project-phases {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: var(--border-width-thin) solid var(--color-border-soft);
+}
+
+.phase-progress-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.phase-progress-heading > div {
+  display: grid;
+  gap: 3px;
+}
+
+.phase-progress-heading h4 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-family: var(--font-display);
+  font-size: 13px;
+}
+
+.phase-progress-heading span,
+.phase-progress-heading > strong {
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+.phase-progress-heading > strong {
+  color: var(--color-accent);
+  font-family: var(--font-display);
+  font-size: 16px;
+}
+
+.phase-progress {
+  overflow: hidden;
+  height: 9px;
+  border: var(--border-width-thin) solid var(--color-border);
+  border-radius: var(--radius-small);
+  background: var(--color-input);
+}
+
+.phase-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--color-accent);
+  transition: width var(--duration-fast) ease;
+}
+
+.phase-list {
+  display: grid;
+  gap: 8px;
+}
+
+.phase-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px;
+  border: var(--border-width-thin) solid var(--color-border-soft);
+  border-radius: var(--radius-small);
+  background: var(--color-panel);
+}
+
+.phase-details {
+  display: grid;
+  min-width: 0;
+  justify-items: start;
+  gap: 5px;
+}
+
+.phase-details > strong {
+  overflow-wrap: anywhere;
+  color: var(--color-text-strong);
+  font-size: 12px;
+}
+
+.phase-details > small {
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+.phase-empty {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.phase-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 0.65fr) auto;
+  align-items: end;
+  gap: 9px;
+}
+
+.phase-form label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: var(--color-text-subtle);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.phase-form input,
+.phase-form select,
+.phase-form button {
+  min-height: 36px;
+  font-size: 10px;
+}
+
+.phase-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.phase-form-actions .secondary-button {
+  padding: 0 10px;
+}
+
 .project-actions,
 .study-file-actions {
   display: flex;
@@ -1881,6 +2007,24 @@ input[type='color'] {
 
   .file-upload-controls {
     grid-template-columns: 1fr;
+  }
+
+  .phase-card {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .phase-card .project-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .phase-form {
+    grid-template-columns: 1fr;
+  }
+
+  .phase-form-actions {
+    flex-wrap: wrap;
   }
 
   .study-file-actions {

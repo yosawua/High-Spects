@@ -14,6 +14,7 @@ import { applyTheme, getStoredTheme, isThemeId, themes, type ThemeId } from './t
 import type {
   EventRow,
   MilestoneRow,
+  ProjectPhaseRow,
   ProjectRow,
   ProjectStatus,
   ReminderRow,
@@ -25,6 +26,7 @@ import type {
 type Screen = 'today' | 'calendar' | 'events' | 'subjects' | 'studyDetail'
 type StudyContext = { kind: 'subject'; subjectId: string } | { kind: 'general' }
 type ProjectForm = Pick<ProjectRow, 'name' | 'description' | 'due_at' | 'status'>
+type ProjectPhaseForm = Pick<ProjectPhaseRow, 'name' | 'due_at' | 'status'>
 type StudyFileUpload = Pick<
   StudyFileRow,
   'subject_id' | 'task_id' | 'display_name' | 'object_path' | 'content_type' | 'size_bytes'
@@ -151,6 +153,8 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
   const [reminders, setReminders] = useState<ReminderRow[]>([])
   const [reminderTableReady, setReminderTableReady] = useState<boolean | null>(null)
   const [projects, setProjects] = useState<ProjectRow[]>([])
+  const [projectPhases, setProjectPhases] = useState<ProjectPhaseRow[]>([])
+  const [projectPhasesReady, setProjectPhasesReady] = useState<boolean | null>(null)
   const [studyFiles, setStudyFiles] = useState<StudyFileRow[]>([])
   const [studyDataReady, setStudyDataReady] = useState<boolean | null>(null)
   const [theme, setTheme] = useState<ThemeId>(getStoredTheme)
@@ -238,6 +242,8 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
       const studyFailure = projectResult.error ?? studyFileResult.error
       if (studyFailure) {
         setProjects([])
+        setProjectPhases([])
+        setProjectPhasesReady(false)
         setStudyFiles([])
         setStudyDataReady(false)
         const failure = describeSupabaseFailure(
@@ -250,6 +256,24 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
         setProjects(projectResult.data ?? [])
         setStudyFiles(studyFileResult.data ?? [])
         setStudyDataReady(true)
+
+        const { data: phaseData, error: phaseError } = await supabase
+          .from('project_phases')
+          .select('*')
+          .order('due_at', { nullsFirst: false })
+        if (phaseError) {
+          setProjectPhases([])
+          setProjectPhasesReady(false)
+          const failure = describeSupabaseFailure(
+            new Error(phaseError.message),
+            'No se pudieron cargar las fases de los proyectos.',
+          )
+          setError(`No se pudieron cargar las fases: ${failure.message}`)
+          if (failure.retryable) setRetryAction(() => refreshData)
+        } else {
+          setProjectPhases(phaseData ?? [])
+          setProjectPhasesReady(true)
+        }
       }
     } catch (cause) {
       const failure = describeSupabaseFailure(cause, 'No se pudieron cargar tus datos.')
@@ -269,6 +293,8 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
       setReminders([])
       setReminderTableReady(null)
       setProjects([])
+      setProjectPhases([])
+      setProjectPhasesReady(null)
       setStudyFiles([])
       setStudyDataReady(null)
       return
@@ -677,11 +703,13 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             subject={selectedSubject ?? null}
             tasks={selectedStudyTasks}
             projects={selectedStudyProjects}
+            projectPhases={projectPhases}
             files={selectedStudyFiles}
             allTasks={tasks}
             events={events}
             busy={busy}
             studyDataReady={studyDataReady}
+            projectPhasesReady={projectPhasesReady}
             supabase={supabase}
             userId={session.user.id}
             onBack={() => navigateTo('subjects')}
@@ -735,6 +763,24 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             onDeleteProject={(project) => {
               if (window.confirm(`¿Eliminar el proyecto “${project.name}”?`)) {
                 void runMutation(() => supabase.from('projects').delete().eq('id', project.id))
+              }
+            }}
+            onCreateProjectPhase={(projectId, form) =>
+              runMutation(() =>
+                supabase.from('project_phases').insert({ ...form, project_id: projectId }),
+              )
+            }
+            onUpdateProjectPhase={(phaseId, form) =>
+              runMutation(() =>
+                supabase
+                  .from('project_phases')
+                  .update({ ...form, updated_at: new Date().toISOString() })
+                  .eq('id', phaseId),
+              )
+            }
+            onDeleteProjectPhase={(phase) => {
+              if (window.confirm(`¿Eliminar la fase “${phase.name}”?`)) {
+                void runMutation(() => supabase.from('project_phases').delete().eq('id', phase.id))
               }
             }}
             onUploadFile={uploadStudyFile}
@@ -1449,11 +1495,13 @@ function StudyWorkspace({
   isGeneral,
   tasks,
   projects,
+  projectPhases,
   files,
   allTasks,
   events,
   busy,
   studyDataReady,
+  projectPhasesReady,
   supabase,
   userId,
   onBack,
@@ -1464,6 +1512,9 @@ function StudyWorkspace({
   onUpdateProject,
   onToggleProject,
   onDeleteProject,
+  onCreateProjectPhase,
+  onUpdateProjectPhase,
+  onDeleteProjectPhase,
   onUploadFile,
   onDeleteFile,
 }: {
@@ -1471,11 +1522,13 @@ function StudyWorkspace({
   isGeneral: boolean
   tasks: TaskRow[]
   projects: ProjectRow[]
+  projectPhases: ProjectPhaseRow[]
   files: StudyFileRow[]
   allTasks: TaskRow[]
   events: EventRow[]
   busy: boolean
   studyDataReady: boolean | null
+  projectPhasesReady: boolean | null
   supabase: ReturnType<typeof createSupabaseClient>
   userId: string
   onBack: () => void
@@ -1492,6 +1545,9 @@ function StudyWorkspace({
   onUpdateProject: (projectId: string, form: ProjectForm) => Promise<boolean>
   onToggleProject: (project: ProjectRow) => void
   onDeleteProject: (project: ProjectRow) => void
+  onCreateProjectPhase: (projectId: string, form: ProjectPhaseForm) => Promise<boolean>
+  onUpdateProjectPhase: (phaseId: string, form: ProjectPhaseForm) => Promise<boolean>
+  onDeleteProjectPhase: (phase: ProjectPhaseRow) => void
   onUploadFile: (form: StudyFileUpload, file: File) => Promise<boolean>
   onDeleteFile: (file: StudyFileRow) => void
 }) {
@@ -1565,12 +1621,17 @@ function StudyWorkspace({
           <ProjectsPanel
             subjectId={subject.id}
             projects={projects}
+            phases={projectPhases}
             busy={busy}
             ready={studyDataReady === true}
+            phasesReady={projectPhasesReady === true}
             onCreate={onCreateProject}
             onUpdate={onUpdateProject}
             onToggle={onToggleProject}
             onDelete={onDeleteProject}
+            onCreatePhase={onCreateProjectPhase}
+            onUpdatePhase={onUpdateProjectPhase}
+            onDeletePhase={onDeleteProjectPhase}
           />
         )}
         {activeTab === 'files' && (
@@ -1595,21 +1656,31 @@ function StudyWorkspace({
 function ProjectsPanel({
   subjectId,
   projects,
+  phases,
   busy,
   ready,
+  phasesReady,
   onCreate,
   onUpdate,
   onToggle,
   onDelete,
+  onCreatePhase,
+  onUpdatePhase,
+  onDeletePhase,
 }: {
   subjectId: string
   projects: ProjectRow[]
+  phases: ProjectPhaseRow[]
   busy: boolean
   ready: boolean
+  phasesReady: boolean
   onCreate: (form: ProjectForm & { subject_id: string }) => Promise<boolean>
   onUpdate: (projectId: string, form: ProjectForm) => Promise<boolean>
   onToggle: (project: ProjectRow) => void
   onDelete: (project: ProjectRow) => void
+  onCreatePhase: (projectId: string, form: ProjectPhaseForm) => Promise<boolean>
+  onUpdatePhase: (phaseId: string, form: ProjectPhaseForm) => Promise<boolean>
+  onDeletePhase: (phase: ProjectPhaseRow) => void
 }) {
   const [editingProject, setEditingProject] = useState<ProjectRow | null>(null)
   const [name, setName] = useState('')
@@ -1713,6 +1784,15 @@ function ProjectsPanel({
                   <button className="secondary-button" disabled={busy} onClick={() => editProject(project)} type="button">Editar</button>
                   <button className="text-button danger-text" disabled={busy} onClick={() => onDelete(project)} type="button">Borrar</button>
                 </div>
+                <ProjectPhases
+                  project={project}
+                  phases={phases.filter((phase) => phase.project_id === project.id)}
+                  busy={busy}
+                  ready={phasesReady}
+                  onCreate={onCreatePhase}
+                  onUpdate={onUpdatePhase}
+                  onDelete={onDeletePhase}
+                />
               </article>
             ))}
           </div>
@@ -1721,6 +1801,145 @@ function ProjectsPanel({
         )}
       </section>
     </div>
+  )
+}
+
+function ProjectPhases({
+  project,
+  phases,
+  busy,
+  ready,
+  onCreate,
+  onUpdate,
+  onDelete,
+}: {
+  project: ProjectRow
+  phases: ProjectPhaseRow[]
+  busy: boolean
+  ready: boolean
+  onCreate: (projectId: string, form: ProjectPhaseForm) => Promise<boolean>
+  onUpdate: (phaseId: string, form: ProjectPhaseForm) => Promise<boolean>
+  onDelete: (phase: ProjectPhaseRow) => void
+}) {
+  const [editingPhase, setEditingPhase] = useState<ProjectPhaseRow | null>(null)
+  const [name, setName] = useState('')
+  const [dueAt, setDueAt] = useState('')
+  const [status, setStatus] = useState<ProjectStatus>('pending')
+  const completedCount = phases.filter((phase) => phase.status === 'completed').length
+  const progress = phases.length ? Math.round((completedCount / phases.length) * 100) : 0
+
+  function resetForm() {
+    setEditingPhase(null)
+    setName('')
+    setDueAt('')
+    setStatus('pending')
+  }
+
+  function editPhase(phase: ProjectPhaseRow) {
+    setEditingPhase(phase)
+    setName(phase.name)
+    setDueAt(phase.due_at ? toDateTimeInput(phase.due_at) : '')
+    setStatus(phase.status)
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form: ProjectPhaseForm = {
+      name: name.trim(),
+      due_at: dueAt ? fromDateTimeInput(dueAt) : null,
+      status,
+    }
+    const saved = editingPhase
+      ? await onUpdate(editingPhase.id, form)
+      : await onCreate(project.id, form)
+    if (saved) resetForm()
+  }
+
+  if (!ready) {
+    return (
+      <div className="project-phases">
+        <p className="study-setup-notice">
+          Aplica <code>20261230233700_project_phases.sql</code> para habilitar las fases.
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <section className="project-phases" aria-label={`Fases de ${project.name}`}>
+      <div className="phase-progress-heading">
+        <div>
+          <h4>Fases</h4>
+          <span>{completedCount} de {phases.length} completadas</span>
+        </div>
+        <strong>{progress}%</strong>
+      </div>
+      <div
+        aria-label={`Avance del proyecto: ${progress}%`}
+        aria-valuemax={100}
+        aria-valuemin={0}
+        aria-valuenow={progress}
+        className="phase-progress"
+        role="progressbar"
+      >
+        <span style={{ width: `${progress}%` }} />
+      </div>
+      {phases.length ? (
+        <div className="phase-list">
+          {phases.map((phase) => (
+            <article className="phase-card" key={phase.id}>
+              <div className="phase-details">
+                <span className={`project-status status-${phase.status}`}>
+                  {phase.status === 'completed' ? 'Completada' : phase.status === 'in_progress' ? 'En progreso' : 'Pendiente'}
+                </span>
+                <strong>{phase.name}</strong>
+                {phase.due_at && <small>Fecha límite · {formatDateTime(phase.due_at)}</small>}
+              </div>
+              <div className="project-actions">
+                <button className="secondary-button" disabled={busy} onClick={() => editPhase(phase)} type="button">
+                  Editar
+                </button>
+                <button className="text-button danger-text" disabled={busy} onClick={() => onDelete(phase)} type="button">
+                  Borrar
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <p className="phase-empty">Aún no hay fases. Puedes agregar una o dejar el proyecto sin fases.</p>
+      )}
+      <form className="phase-form" onSubmit={(event) => void submit(event)}>
+        <label>
+          {editingPhase ? 'Editar fase' : 'Nueva fase'}
+          <input
+            maxLength={160}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Nombre de la fase"
+            required
+            value={name}
+          />
+        </label>
+        <label>
+          Fecha límite <span className="optional">opcional</span>
+          <input onChange={(event) => setDueAt(event.target.value)} type="datetime-local" value={dueAt} />
+        </label>
+        <label>
+          Estado
+          <select onChange={(event) => setStatus(event.target.value as ProjectStatus)} value={status}>
+            <option value="pending">Pendiente</option>
+            <option value="in_progress">En progreso</option>
+            <option value="completed">Completada</option>
+          </select>
+        </label>
+        <div className="phase-form-actions">
+          <button className="secondary-button" disabled={busy || !name.trim()} type="submit">
+            {busy ? 'Guardando…' : editingPhase ? 'Guardar fase' : 'Agregar fase'}
+          </button>
+          {editingPhase && <button className="text-button" onClick={resetForm} type="button">Cancelar</button>}
+        </div>
+      </form>
+    </section>
   )
 }
 
