@@ -89,8 +89,9 @@ export function formatDateTime(value: string | null) {
 }
 
 export function formatDate(value: Date) {
-  return new Intl.DateTimeFormat('es-MX', {
+  const formatted = new Intl.DateTimeFormat('es-MX', {
     timeZone: APP_TIME_ZONE,
     dateStyle: 'full',
   }).format(value)
+  return formatted.charAt(0).toUpperCase() + formatted.slice(1)
 }

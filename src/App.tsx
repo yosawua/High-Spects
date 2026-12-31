@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type ChangeEvent, type Dispatch, type FormEvent, type SetStateAction } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent, type Dispatch, type FormEvent, type PointerEvent, type SetStateAction } from 'react'
 import {
   AnimatePresence,
   LazyMotion,
@@ -25,8 +25,9 @@ import type {
 
 const ProfileSettings = lazy(() => import('./components/ProfileSettings'))
 const EconomyScreen = lazy(() => import('./components/EconomyScreen'))
+const NotesScreen = lazy(() => import('./components/NotesScreen'))
 
-type Screen = 'today' | 'calendar' | 'events' | 'subjects' | 'studyDetail' | 'economy'
+type Screen = 'today' | 'calendar' | 'events' | 'subjects' | 'studyDetail' | 'economy' | 'notes'
 type StudyContext = { kind: 'subject'; subjectId: string } | { kind: 'general' }
 type ProjectForm = Pick<ProjectRow, 'name' | 'description' | 'due_at' | 'status'>
 type ProjectPhaseForm = Pick<ProjectPhaseRow, 'name' | 'due_at' | 'status'>
@@ -91,7 +92,6 @@ type NavigationSection = {
   icon: NavigationIconName
   screen?: Screen
   disabled?: boolean
-  children?: { id: Screen; label: string; icon: NavigationIconName }[]
 }
 
 const navigation: NavigationSection[] = [
@@ -101,7 +101,6 @@ const navigation: NavigationSection[] = [
     label: 'Calendario',
     icon: 'calendar',
     screen: 'calendar',
-    children: [{ id: 'events', label: 'Eventos', icon: 'events' }],
   },
   {
     id: 'studies',
@@ -111,16 +110,17 @@ const navigation: NavigationSection[] = [
   },
   { id: 'goals', label: 'Metas', icon: 'goals', disabled: true },
   { id: 'economy', label: 'Economía', icon: 'economy', screen: 'economy' },
+  { id: 'notes', label: 'Notas', icon: 'notes', screen: 'notes' },
 ]
 
 type NavigationIconName =
   | 'today'
   | 'calendar'
   | 'tasks'
-  | 'events'
   | 'studies'
   | 'goals'
   | 'economy'
+  | 'notes'
   | 'collapse'
   | 'expand'
   | 'signout'
@@ -132,6 +132,7 @@ const screenTitles: Record<Screen, string> = {
   subjects: 'Estudios',
   studyDetail: 'Estudios',
   economy: 'Economía',
+  notes: 'Notas',
 }
 
 function getStoredSidebarCollapsed() {
@@ -660,15 +661,6 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
         <Navigation active={screen} collapsed={sidebarCollapsed} onNavigate={navigateTo} />
         <div className="sidebar-bottom">
           <span className="user-chip">{profileDisplayName || session.user.email}</span>
-          <motion.button
-            className="text-button"
-            onClick={() => void signOut()}
-            type="button"
-            whileTap={{ scale: 0.97 }}
-          >
-            <NavigationIcon name="signout" />
-            <span>Cerrar sesión</span>
-          </motion.button>
         </div>
       </motion.aside>
 
@@ -739,6 +731,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             reminderTableReady={reminderTableReady}
             subjects={subjects}
             busy={busy}
+            onShowEvents={() => navigateTo('events')}
             onCreateTask={(form) => runMutation(() => supabase.from('tasks').insert(form))}
             onUpdateTask={(taskId, form) =>
               runMutation(() => supabase.from('tasks').update(form).eq('id', taskId))
@@ -953,19 +946,17 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             <EconomyScreen supabase={supabase} userId={session.user.id} />
           </Suspense>
         )}
+        {screen === 'notes' && (
+          <Suspense fallback={<div className="loading-line">Abriendo Notas…</div>}>
+            <NotesScreen supabase={supabase} userId={session.user.id} />
+          </Suspense>
+        )}
         </motion.div>
         </AnimatePresence>
       </main>
 
       <nav className="mobile-nav" aria-label="Navegación principal">
-        <Navigation active={screen} collapsed={false} mobile onNavigate={navigateTo} />
-        <button
-          className="mobile-signout"
-          onClick={() => void signOut()}
-          type="button"
-        >
-          Salir
-        </button>
+        <Navigation active={screen} collapsed={false} onNavigate={navigateTo} />
       </nav>
     </div>
     {settingsOpen && (
@@ -984,6 +975,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
           onSaveProfile={saveProfileSettings}
           onSaveAvatar={saveProfileAvatar}
           onSignOut={() => {
+            if (!window.confirm('¿Quieres cerrar la sesión?')) return
             setSettingsOpen(false)
             void signOut()
           }}
@@ -1114,39 +1106,29 @@ function ErrorNotice({
 function Navigation({
   active,
   collapsed,
-  mobile = false,
   onNavigate,
 }: {
   active: Screen
   collapsed: boolean
-  mobile?: boolean
   onNavigate: (screen: Screen) => void
 }) {
-  const [openSection, setOpenSection] = useState<string | null>(null)
-
   return (
     <div className="nav-list">
       {navigation.map((section) => {
         const sectionActive =
           section.screen === active ||
-          (section.id === 'studies' && active === 'studyDetail') ||
-          section.children?.some((child) => child.id === active)
-        const sectionOpen = !mobile || openSection === section.id
+          (section.id === 'studies' && active === 'studyDetail')
 
         return (
           <div className="nav-group" key={section.id}>
             <motion.button
               aria-current={sectionActive ? 'page' : undefined}
               aria-disabled={section.disabled || undefined}
-              aria-expanded={section.children ? sectionOpen : undefined}
               aria-label={section.label}
               className={`nav-item${sectionActive ? ' active' : ''}${section.disabled ? ' disabled' : ''}`}
               disabled={section.disabled}
               onClick={() => {
                 if (section.screen) onNavigate(section.screen)
-                if (mobile && section.children) {
-                  setOpenSection((current) => current === section.id ? null : section.id)
-                }
               }}
               title={collapsed ? section.label : section.disabled ? 'Disponible en una fase posterior' : undefined}
               type="button"
@@ -1156,34 +1138,6 @@ function Navigation({
               <span className="nav-label">{section.label}</span>
               <span className="nav-indicator" />
             </motion.button>
-            <AnimatePresence initial={false}>
-            {section.children && !collapsed && sectionOpen && (
-              <motion.div
-                animate={{ height: 'auto', opacity: 1 }}
-                className="nav-sub-list"
-                exit={{ height: 0, opacity: 0 }}
-                initial={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.16, ease: 'easeOut' }}
-              >
-                {section.children.map((child) => (
-                  <motion.button
-                    aria-current={active === child.id ? 'page' : undefined}
-                    className={`nav-sub-item${active === child.id ? ' active' : ''}`}
-                    key={child.id}
-                    onClick={() => {
-                      onNavigate(child.id)
-                      setOpenSection(null)
-                    }}
-                    type="button"
-                    whileTap={{ scale: 0.97 }}
-                  >
-                    <NavigationIcon name={child.icon} />
-                    <span>{child.label}</span>
-                  </motion.button>
-                ))}
-              </motion.div>
-            )}
-            </AnimatePresence>
           </div>
         )
       })}
@@ -1196,10 +1150,10 @@ function NavigationIcon({ name }: { name: NavigationIconName }) {
     today: 'M12 3v2m0 14v2M5.64 5.64l1.42 1.42m9.88 9.88 1.42 1.42M3 12h2m14 0h2M5.64 18.36l1.42-1.42m9.88-9.88 1.42-1.42M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
     calendar: 'M8 3v3m8-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13H4V6a1 1 0 0 1 1-1Zm3 8h2m3 0h2m-7 4h2',
     tasks: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
-    events: 'M12 3 14.6 8.4 20 9.2l-4 4 .9 5.6-4.9-2.7-4.9 2.7.9-5.6-4-4 5.4-.8L12 3Z',
     studies: 'M3 9 12 4l9 5-9 5-9-5Zm3 2.2v5.3c3.5 2.7 8.5 2.7 12 0v-5.3M21 9v6',
     goals: 'M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5m-5 0 8-8m-4 0h4v4',
     economy: 'M3 6h18v12H3zM3 10h18m-6 4h3',
+    notes: 'M5 4h14v16H5zM8 8h8M8 12h8M8 16h5',
     collapse: 'M14 5 7 12l7 7M20 5v14',
     expand: 'M10 5l7 7-7 7M4 5v14',
     signout: 'M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7',
@@ -2386,6 +2340,7 @@ function CalendarScreen({
   reminderTableReady,
   subjects,
   busy,
+  onShowEvents,
   onCreateTask,
   onUpdateTask,
   onToggleTask,
@@ -2405,6 +2360,7 @@ function CalendarScreen({
   reminderTableReady: boolean | null
   subjects: SubjectRow[]
   busy: boolean
+  onShowEvents: () => void
   onCreateTask: (form: DayTaskForm) => Promise<boolean>
   onUpdateTask: (taskId: string, form: DayTaskForm) => Promise<boolean>
   onToggleTask: (task: TaskRow) => void
@@ -2418,7 +2374,9 @@ function CalendarScreen({
   onDeleteReminder: (reminder: ReminderRow) => void
 }) {
   const [monthKey, setMonthKey] = useState(currentMonthKey)
+  const [monthDirection, setMonthDirection] = useState(1)
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
+  const monthSwipeStart = useRef<{ pointerId: number; x: number; y: number } | null>(null)
   const [year, month] = monthKey.split('-').map(Number)
   const firstDay = new Date(Date.UTC(year, month - 1, 1))
   firstDay.setUTCDate(firstDay.getUTCDate() - ((firstDay.getUTCDay() + 6) % 7))
@@ -2439,95 +2397,146 @@ function CalendarScreen({
 
   function changeMonth(amount: number) {
     const next = new Date(Date.UTC(year, month - 1 + amount, 1))
+    setMonthDirection(amount)
+    setSelectedDate(null)
     setMonthKey(`${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}`)
+  }
+
+  function goToToday() {
+    const todayMonthKey = currentMonthKey()
+    setMonthDirection(todayMonthKey > monthKey ? 1 : -1)
+    setSelectedDate(null)
+    setMonthKey(todayMonthKey)
+  }
+
+  function startMonthSwipe(event: PointerEvent<HTMLDivElement>) {
+    if (event.pointerType === 'mouse') return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    monthSwipeStart.current = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+    }
+  }
+
+  function finishMonthSwipe(event: PointerEvent<HTMLDivElement>) {
+    const start = monthSwipeStart.current
+    monthSwipeStart.current = null
+    if (!start || start.pointerId !== event.pointerId) return
+    const deltaX = event.clientX - start.x
+    const deltaY = event.clientY - start.y
+    if (Math.abs(deltaY) < 48 || Math.abs(deltaY) < Math.abs(deltaX) * 1.25) return
+    changeMonth(deltaY < 0 ? 1 : -1)
   }
 
   return (
     <div className="page-content">
       <section className="panel calendar-panel">
-        <div className="calendar-toolbar">
-          <div>
-            <span className="eyebrow">VISTA MENSUAL</span>
-            <h2 className="month-title">{monthTitle}</h2>
-          </div>
-          <div className="calendar-controls">
-            <button className="secondary-button" onClick={() => changeMonth(-1)} type="button">Anterior</button>
-            <button className="secondary-button" onClick={() => setMonthKey(currentMonthKey())} type="button">Hoy</button>
-            <button className="secondary-button" onClick={() => changeMonth(1)} type="button">Siguiente</button>
-          </div>
-        </div>
-        <div className="calendar-grid">
-          {['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((day) => (
-            <div className="calendar-weekday" key={day}>{day}</div>
-          ))}
-          {days.map((day) => {
-            const key = day.toISOString().slice(0, 10)
-            const dayEvents = events.filter((event) => dateKey(event.starts_at) <= key && dateKey(event.ends_at) >= key)
-            const dayMilestones = milestones.filter((item) => dateKey(item.occurs_at) === key)
-            const dayTasks = tasks.filter(
-              (task) => task.due_at && dateKey(task.due_at) === key && task.status !== 'cancelled',
-            )
-            const dayReminders = reminders.filter((reminder) => dateKey(reminder.remind_at) === key)
-            return (
-              <button
-                aria-label={`Abrir ${formatDate(new Date(`${key}T18:00:00.000Z`))}`}
-                aria-pressed={selectedDate === key}
-                className={`calendar-day${key.startsWith(monthKey) ? '' : ' outside-month'}${key === currentDateKey() ? ' is-today' : ''}`}
-                key={key}
-                onClick={() => setSelectedDate(key)}
-                type="button"
+        <AnimatePresence initial={false} mode="wait">
+          <motion.div
+            animate={{ opacity: 1, y: 0 }}
+            className="calendar-month-reel"
+            exit={{ opacity: 0.35, y: monthDirection > 0 ? -52 : 52 }}
+            initial={{ opacity: 0.35, y: monthDirection > 0 ? 52 : -52 }}
+            key={monthKey}
+            transition={{ duration: 0.24, ease: 'easeInOut' }}
+          >
+            <div className="calendar-toolbar">
+              <div
+                aria-label="Desliza hacia arriba para el mes siguiente y hacia abajo para el anterior"
+                className="calendar-month-swipe"
+                onPointerCancel={() => { monthSwipeStart.current = null }}
+                onPointerDown={startMonthSwipe}
+                onPointerUp={finishMonthSwipe}
+                role="group"
+                title="Desliza aquí: arriba, mes siguiente; abajo, mes anterior"
               >
-                <span className="day-number">{day.getUTCDate()}</span>
-                <span className="day-items">
-                  {dayEvents.map((event) => (
-                    <span className="calendar-entry event-entry" key={`event-${event.id}`} title={event.name}>
-                      {event.name}
+                <span className="eyebrow">VISTA MENSUAL</span>
+                <h2 className="month-title">{monthTitle}</h2>
+                <span className="calendar-swipe-hint">Desliza aquí ↑ / ↓</span>
+              </div>
+              <div className="calendar-controls">
+                <button className="secondary-button" onClick={onShowEvents} type="button">Ver eventos</button>
+                <button className="secondary-button" onClick={() => changeMonth(-1)} type="button">Anterior</button>
+                <button className="secondary-button" onClick={goToToday} type="button">Hoy</button>
+                <button className="secondary-button" onClick={() => changeMonth(1)} type="button">Siguiente</button>
+              </div>
+            </div>
+            <div className="calendar-grid">
+              {['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((day) => (
+                <div className="calendar-weekday" key={day}>{day}</div>
+              ))}
+              {days.map((day) => {
+                const key = day.toISOString().slice(0, 10)
+                const dayEvents = events.filter((event) => dateKey(event.starts_at) <= key && dateKey(event.ends_at) >= key)
+                const dayMilestones = milestones.filter((item) => dateKey(item.occurs_at) === key)
+                const dayTasks = tasks.filter(
+                  (task) => task.due_at && dateKey(task.due_at) === key && task.status !== 'cancelled',
+                )
+                const dayReminders = reminders.filter((reminder) => dateKey(reminder.remind_at) === key)
+                return (
+                  <button
+                    aria-label={`Abrir ${formatDate(new Date(`${key}T18:00:00.000Z`))}`}
+                    aria-pressed={selectedDate === key}
+                    className={`calendar-day${key.startsWith(monthKey) ? '' : ' outside-month'}${key === currentDateKey() ? ' is-today' : ''}`}
+                    key={key}
+                    onClick={() => setSelectedDate(key)}
+                    type="button"
+                  >
+                    <span className="day-number">{day.getUTCDate()}</span>
+                    <span className="day-items">
+                      {dayEvents.map((event) => (
+                        <span className="calendar-entry event-entry" key={`event-${event.id}`} title={event.name}>
+                          {event.name}
+                        </span>
+                      ))}
+                      {dayMilestones.map((item) => (
+                        <span
+                          className="calendar-entry milestone-entry"
+                          key={`milestone-${item.id}`}
+                          title={`${eventById.get(item.event_id)?.name ?? 'Evento'}: ${item.name}`}
+                        >
+                          {item.name}
+                        </span>
+                      ))}
+                      {dayTasks.map((task) => {
+                        const subject = task.subject_id ? subjectById.get(task.subject_id) : undefined
+                        return (
+                          <span
+                            className="calendar-entry task-entry"
+                            key={`task-${task.id}`}
+                            style={subject ? { borderLeftColor: subject.color } : undefined}
+                            title={`${task.name}${subject ? ` · ${subject.name}` : ''}`}
+                          >
+                            {task.name}
+                          </span>
+                        )
+                      })}
+                      {dayReminders.slice(0, 2).map((reminder) => (
+                        <span
+                          className="calendar-entry reminder-entry"
+                          key={`reminder-${reminder.id}`}
+                          title={reminder.task_id
+                            ? `Recordatorio: ${tasks.find((task) => task.id === reminder.task_id)?.name ?? 'Tarea'}`
+                            : `Recordatorio: ${milestoneById.get(reminder.milestone_id ?? '')?.name ?? 'Hito'}`}
+                        >
+                          Recordatorio
+                        </span>
+                      ))}
                     </span>
-                  ))}
-                  {dayMilestones.map((item) => (
-                    <span
-                      className="calendar-entry milestone-entry"
-                      key={`milestone-${item.id}`}
-                      title={`${eventById.get(item.event_id)?.name ?? 'Evento'}: ${item.name}`}
-                    >
-                      {item.name}
-                    </span>
-                  ))}
-                  {dayTasks.map((task) => {
-                    const subject = task.subject_id ? subjectById.get(task.subject_id) : undefined
-                    return (
-                      <span
-                        className="calendar-entry task-entry"
-                        key={`task-${task.id}`}
-                        style={subject ? { borderLeftColor: subject.color } : undefined}
-                        title={`${task.name}${subject ? ` · ${subject.name}` : ''}`}
-                      >
-                        {task.name}
-                      </span>
-                    )
-                  })}
-                  {dayReminders.slice(0, 2).map((reminder) => (
-                    <span
-                      className="calendar-entry reminder-entry"
-                      key={`reminder-${reminder.id}`}
-                      title={reminder.task_id
-                        ? `Recordatorio: ${tasks.find((task) => task.id === reminder.task_id)?.name ?? 'Tarea'}`
-                        : `Recordatorio: ${milestoneById.get(reminder.milestone_id ?? '')?.name ?? 'Hito'}`}
-                    >
-                      Recordatorio
-                    </span>
-                  ))}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-        <div className="calendar-legend">
-          <span><i className="legend-dot event-dot" />Eventos</span>
-          <span><i className="legend-dot milestone-dot" />Hitos</span>
-          <span><i className="legend-dot task-dot" />Tareas por materia</span>
-          <span><i className="legend-dot reminder-dot" />Recordatorios</span>
-        </div>
+                  </button>
+                )
+              })}
+            </div>
+            <div className="calendar-legend">
+              <span><i className="legend-dot event-dot" />Eventos</span>
+              <span><i className="legend-dot milestone-dot" />Hitos</span>
+              <span><i className="legend-dot task-dot" />Tareas por materia</span>
+              <span><i className="legend-dot reminder-dot" />Recordatorios</span>
+            </div>
+          </motion.div>
+        </AnimatePresence>
       </section>
       <AnimatePresence>
         {selectedDate && (

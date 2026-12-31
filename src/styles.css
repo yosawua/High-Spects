@@ -200,41 +200,6 @@ textarea:focus-visible {
   color: var(--color-text-disabled);
 }
 
-.nav-sub-list {
-  display: grid;
-  gap: 4px;
-  overflow: hidden;
-  padding-left: 10px;
-}
-
-.nav-sub-item {
-  display: flex;
-  min-height: 38px;
-  align-items: center;
-  gap: 10px;
-  padding: 0 12px;
-  border: var(--border-width-thin) solid var(--color-transparent);
-  border-radius: var(--radius-medium);
-  background: var(--color-transparent);
-  color: var(--color-nav);
-  cursor: pointer;
-  font-family: var(--font-body);
-  font-size: 12px;
-  text-align: left;
-}
-
-.nav-sub-item .nav-icon {
-  width: 16px;
-  height: 16px;
-  flex-basis: 16px;
-}
-
-.nav-sub-item:hover,
-.nav-sub-item.active {
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-}
-
 .sidebar-bottom {
   display: grid;
   gap: 13px;
@@ -289,10 +254,6 @@ textarea:focus-visible {
   display: none;
 }
 
-.sidebar.is-collapsed .nav-sub-list {
-  display: none;
-}
-
 .sidebar.is-collapsed .sidebar-bottom {
   justify-items: center;
   padding-right: 0;
@@ -307,8 +268,7 @@ textarea:focus-visible {
   white-space: nowrap;
 }
 
-.text-button,
-.mobile-signout {
+.text-button {
   width: fit-content;
   padding: 0;
   border: 0;
@@ -322,8 +282,7 @@ textarea:focus-visible {
   font-family: var(--font-button);
 }
 
-.text-button:hover,
-.mobile-signout:hover {
+.text-button:hover {
   color: var(--color-accent);
 }
 
@@ -2118,6 +2077,23 @@ input[type='color'] {
   margin-bottom: 21px;
 }
 
+.calendar-month-reel {
+  overflow: hidden;
+}
+
+.calendar-month-swipe {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.calendar-swipe-hint {
+  display: block;
+  margin-top: 4px;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
 .month-title {
   margin: 5px 0 0;
   color: var(--color-text-strong);
@@ -2135,6 +2111,149 @@ input[type='color'] {
   min-height: 35px;
   padding: 0 10px;
   font-size: 11px;
+}
+
+.notes-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.notes-toolbar p {
+  margin: 6px 0 0;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.notes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 16px;
+}
+
+.note-card {
+  display: flex;
+  min-width: 0;
+  aspect-ratio: 1;
+  flex-direction: column;
+  overflow: hidden;
+  border: var(--border-width-thin) solid var(--color-border-soft);
+  border-radius: var(--radius-large);
+  box-shadow: var(--shadow-card);
+  clip-path: var(--corner-shape);
+}
+
+.note-card-image {
+  width: 100%;
+  height: 42%;
+  flex: 0 0 42%;
+  object-fit: cover;
+}
+
+.note-card-content {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  padding: 13px 15px 5px;
+}
+
+.note-card-content h2 {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  color: var(--color-text-strong);
+  font-family: var(--font-display);
+  font-size: 15px;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.note-card-content p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 6px 0 0;
+  color: var(--color-text);
+  font-size: 11px;
+  line-height: 1.45;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.note-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 13px 13px;
+}
+
+.note-card-actions .secondary-button,
+.note-card-actions .text-button {
+  min-height: 30px;
+  font-size: 10px;
+}
+
+.notes-empty {
+  display: grid;
+  gap: 7px;
+  justify-items: center;
+  padding: 55px 16px;
+  border: var(--border-width-thin) dashed var(--color-border);
+  border-radius: var(--radius-large);
+  color: var(--color-text-strong);
+  text-align: center;
+}
+
+.notes-empty span {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.note-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--color-shadow-alpha);
+  backdrop-filter: blur(4px);
+}
+
+.note-dialog {
+  width: min(520px, 100%);
+}
+
+.note-image-picker input {
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.note-image-picker small {
+  color: var(--color-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.note-image-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.note-image-preview img {
+  width: 92px;
+  height: 72px;
+  border-radius: var(--radius-medium);
+  object-fit: cover;
+}
+
+.calendar-controls {
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .calendar-grid {
@@ -2969,26 +3088,6 @@ input[type='color'] {
     display: none;
   }
 
-  .mobile-nav .nav-sub-list {
-    position: absolute;
-    bottom: calc(100% + 8px);
-    left: 12px;
-    width: min(220px, calc(100vw - 24px));
-    padding: 7px;
-    border: var(--border-width-thin) solid var(--color-border);
-    border-radius: var(--radius-medium);
-    background: var(--color-panel);
-    box-shadow: var(--shadow-card);
-    clip-path: var(--corner-shape);
-  }
-
-  .mobile-signout {
-    display: block;
-    flex: 0 0 35px;
-    text-align: center;
-    font-size: 9px;
-  }
-
   .login-page,
   .setup-page {
     padding: 16px;
@@ -3002,6 +3101,48 @@ input[type='color'] {
   .alert {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .notes-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .note-card-content {
+    padding: 10px 10px 3px;
+  }
+
+  .note-card-content h2 {
+    font-size: 12px;
+  }
+
+  .note-card-content p {
+    font-size: 10px;
+  }
+
+  .note-card-actions {
+    gap: 4px;
+    padding: 5px 8px 8px;
+  }
+
+  .note-card-actions .secondary-button,
+  .note-card-actions .text-button {
+    min-height: 27px;
+    padding: 0 5px;
+    font-size: 9px;
+  }
+
+  .notes-toolbar {
+    align-items: flex-start;
+  }
+
+  .calendar-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .calendar-controls {
+    justify-content: flex-start;
   }
 }
 

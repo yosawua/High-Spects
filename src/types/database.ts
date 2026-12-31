@@ -97,6 +97,18 @@ export type ProfileRow = {
   updated_at: string
 }
 
+export type NoteRow = {
+  id: string
+  owner_id: string
+  name: string
+  description: string
+  color: string
+  background_opacity: number
+  image_path: string | null
+  created_at: string
+  updated_at: string
+}
+
 export type MoneyCategoryType = 'income' | 'expense'
 
 export type MoneyCategoryRow = {
@@ -217,6 +229,12 @@ export type Database = {
         Pick<ProfileRow, 'id'> &
           Partial<Pick<ProfileRow, 'theme_id' | 'display_name' | 'avatar_path' | 'animations_enabled' | 'created_at' | 'updated_at'>>,
         Partial<Pick<ProfileRow, 'theme_id' | 'display_name' | 'avatar_path' | 'animations_enabled' | 'updated_at'>>
+      >
+      notes: Table<
+        NoteRow,
+        Pick<NoteRow, 'name' | 'description' | 'color' | 'background_opacity'> &
+          Partial<Pick<NoteRow, 'id' | 'owner_id' | 'image_path' | 'created_at' | 'updated_at'>>,
+        Partial<Pick<NoteRow, 'name' | 'description' | 'color' | 'background_opacity' | 'image_path' | 'updated_at'>>
       >
       money_categories: Table<
         MoneyCategoryRow,
