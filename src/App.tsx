@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
+import {
+  AnimatePresence,
+  LazyMotion,
+  MotionConfig,
+  domAnimation,
+  m as motion,
+  useReducedMotion,
+} from 'motion/react'
 import type { Session } from '@supabase/supabase-js'
 import { APP_TIME_ZONE, currentDateKey, currentMonthKey, dateKey, formatDate, formatDateTime, fromDateTimeInput } from './lib/dates'
 import { clearNetworkFailure, createSupabaseClient, takeNetworkFailure } from './lib/supabase'
+import { applyTheme, getStoredTheme, isThemeId, themes, type ThemeId } from './themes'
 import type { EventRow, MilestoneRow, SubjectRow, TaskRow } from './types/database'
 
 type Screen = 'today' | 'calendar' | 'tasks' | 'events' | 'subjects'
@@ -25,13 +34,49 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
 const supabaseClient =
   supabaseUrl && supabaseAnonKey ? createSupabaseClient(supabaseUrl, supabaseAnonKey) : null
 
-const navigation: { id: Screen; label: string }[] = [
-  { id: 'today', label: 'Hoy' },
-  { id: 'calendar', label: 'Calendario' },
-  { id: 'tasks', label: 'Tareas' },
-  { id: 'events', label: 'Eventos' },
-  { id: 'subjects', label: 'Materias' },
+type NavigationSection = {
+  id: string
+  label: string
+  icon: NavigationIconName
+  screen?: Screen
+  disabled?: boolean
+  children?: { id: Screen; label: string; icon: NavigationIconName }[]
+}
+
+const navigation: NavigationSection[] = [
+  { id: 'today', label: 'Hoy', icon: 'today', screen: 'today' },
+  {
+    id: 'calendar',
+    label: 'Calendario',
+    icon: 'calendar',
+    screen: 'calendar',
+    children: [{ id: 'events', label: 'Eventos', icon: 'events' }],
+  },
+  {
+    id: 'studies',
+    label: 'Estudios',
+    icon: 'studies',
+    screen: 'subjects',
+    children: [
+      { id: 'tasks', label: 'Tareas', icon: 'tasks' },
+      { id: 'subjects', label: 'Materias', icon: 'studies' },
+    ],
+  },
+  { id: 'goals', label: 'Metas', icon: 'goals', disabled: true },
+  { id: 'economy', label: 'Economía', icon: 'economy', disabled: true },
 ]
+
+type NavigationIconName =
+  | 'today'
+  | 'calendar'
+  | 'tasks'
+  | 'events'
+  | 'studies'
+  | 'goals'
+  | 'economy'
+  | 'collapse'
+  | 'expand'
+  | 'signout'
 
 const screenTitles: Record<Screen, string> = {
   today: 'Hoy',
@@ -39,6 +84,14 @@ const screenTitles: Record<Screen, string> = {
   tasks: 'Tareas',
   events: 'Eventos',
   subjects: 'Materias',
+}
+
+function getStoredSidebarCollapsed() {
+  try {
+    return localStorage.getItem('high-spects-sidebar-collapsed') === 'true'
+  } catch {
+    return false
+  }
 }
 
 export default function App() {
@@ -69,14 +122,25 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
   const [session, setSession] = useState<Session | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [screen, setScreen] = useState<Screen>('today')
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(getStoredSidebarCollapsed)
   const [subjects, setSubjects] = useState<SubjectRow[]>([])
   const [events, setEvents] = useState<EventRow[]>([])
   const [milestones, setMilestones] = useState<MilestoneRow[]>([])
   const [tasks, setTasks] = useState<TaskRow[]>([])
+  const [theme, setTheme] = useState<ThemeId>(getStoredTheme)
+  const [themeSaving, setThemeSaving] = useState(false)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [retryAction, setRetryAction] = useState<(() => void) | null>(null)
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('high-spects-sidebar-collapsed', String(sidebarCollapsed))
+    } catch {
+      // The sidebar can still be used when browser storage is unavailable.
+    }
+  }, [sidebarCollapsed])
 
   useEffect(() => {
     let mounted = true
@@ -142,13 +206,78 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
     void refreshData()
   }, [session, refreshData])
 
-  async function runMutation(operation: PromiseLike<{ error: { message: string } | null }>) {
+  useEffect(() => {
+    if (!session) return
+    const userId = session.user.id
+    let active = true
+
+    async function syncTheme() {
+      clearNetworkFailure()
+      try {
+        const { data, error: selectError } = await supabase
+          .from('profiles')
+          .select('theme_id')
+          .eq('id', userId)
+          .maybeSingle()
+        if (selectError) throw new Error(selectError.message)
+
+        const selectedTheme = data?.theme_id ?? getStoredTheme()
+        if (!data) {
+          const { error: insertError } = await supabase
+            .from('profiles')
+            .upsert({ id: userId, theme_id: selectedTheme })
+          if (insertError) throw new Error(insertError.message)
+        }
+
+        if (active) {
+          setTheme(selectedTheme)
+          applyTheme(selectedTheme)
+        }
+      } catch (cause) {
+        if (!active) return
+        const failure = describeSupabaseFailure(cause, 'No se pudo cargar tu preferencia de tema.')
+        setError(failure.message)
+        if (failure.retryable) setRetryAction(() => () => void syncTheme())
+      }
+    }
+
+    void syncTheme()
+    return () => {
+      active = false
+    }
+  }, [session, supabase])
+
+  async function updateTheme(nextTheme: ThemeId) {
+    if (!session) return
+    setTheme(nextTheme)
+    applyTheme(nextTheme)
+    setError('')
+    setRetryAction(null)
+    setThemeSaving(true)
+    clearNetworkFailure()
+    try {
+      const { error: updateError } = await supabase.from('profiles').upsert({
+        id: session.user.id,
+        theme_id: nextTheme,
+        updated_at: new Date().toISOString(),
+      })
+      if (updateError) throw new Error(updateError.message)
+    } catch (cause) {
+      const failure = describeSupabaseFailure(cause, 'No se pudo guardar tu tema.')
+      setError(failure.message)
+      if (failure.retryable) setRetryAction(() => () => void updateTheme(nextTheme))
+    } finally {
+      setThemeSaving(false)
+    }
+  }
+
+  async function runMutation(operation: () => PromiseLike<{ error: { message: string } | null }>) {
     setError('')
     setRetryAction(null)
     setBusy(true)
     clearNetworkFailure()
     try {
-      const { error: mutationError } = await operation
+      const { error: mutationError } = await operation()
       if (mutationError) throw new Error(mutationError.message)
       await refreshData()
       return true
@@ -205,22 +334,41 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
   const todayMilestones = milestones.filter((milestone) => dateKey(milestone.occurs_at) === today)
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <Brand />
+    <LazyMotion features={domAnimation}>
+    <MotionConfig reducedMotion="user">
+    <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
+      <motion.aside
+        className={`sidebar${sidebarCollapsed ? ' is-collapsed' : ''}`}
+      >
+        <div className="sidebar-header">
+          <Brand />
+          <motion.button
+            aria-expanded={!sidebarCollapsed}
+            aria-label={sidebarCollapsed ? 'Expandir menú' : 'Plegar menú'}
+            className="sidebar-toggle"
+            onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+            title={sidebarCollapsed ? 'Expandir menú' : 'Plegar menú'}
+            type="button"
+            whileTap={{ scale: 0.92 }}
+          >
+            <NavigationIcon name={sidebarCollapsed ? 'expand' : 'collapse'} />
+          </motion.button>
+        </div>
         <span className="nav-caption">ESPACIO PERSONAL</span>
-        <Navigation active={screen} onNavigate={setScreen} />
+        <Navigation active={screen} collapsed={sidebarCollapsed} onNavigate={setScreen} />
         <div className="sidebar-bottom">
           <span className="user-chip">{session.user.email}</span>
-          <button
+          <motion.button
             className="text-button"
             onClick={() => void signOut()}
             type="button"
+            whileTap={{ scale: 0.97 }}
           >
-            Cerrar sesión
-          </button>
+            <NavigationIcon name="signout" />
+            <span>Cerrar sesión</span>
+          </motion.button>
         </div>
-      </aside>
+      </motion.aside>
 
       <main className="main-content">
         <header className="topbar">
@@ -229,6 +377,28 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             <h1>{screenTitles[screen]}</h1>
           </div>
           <div className="topbar-meta">
+            <label className="theme-picker">
+              <span>Tema</span>
+              <select
+                aria-label="Tema visual"
+                disabled={themeSaving}
+                onChange={(event) => {
+                  if (isThemeId(event.currentTarget.value)) void updateTheme(event.currentTarget.value)
+                }}
+                value={theme}
+              >
+                {themes.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+              <span className="theme-preview" data-theme={theme} aria-hidden="true">
+                {themes.find((item) => item.id === theme)?.preview.map((swatch) => (
+                  <i className={`theme-swatch theme-swatch-${swatch}`} key={swatch} />
+                ))}
+              </span>
+            </label>
             <span className="timezone-label">{APP_TIME_ZONE}</span>
             <span className="avatar" aria-label={session.user.email ?? 'Usuario'}>
               {(session.user.email?.[0] ?? 'U').toUpperCase()}
@@ -239,6 +409,15 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
         {error && <ErrorNotice message={error} onRetry={retryAction} />}
         {loading && <div className="loading-line">Sincronizando con Supabase…</div>}
 
+        <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          animate={{ opacity: 1, y: 0 }}
+          className="screen-transition"
+          exit={{ opacity: 0, y: -4 }}
+          initial={{ opacity: 0, y: 8 }}
+          key={screen}
+          transition={{ duration: 0.18, ease: 'easeOut' }}
+        >
         {screen === 'today' && (
           <TodayScreen
             tasks={todayTasks}
@@ -249,7 +428,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             onToggleTask={(task) => {
               const completed = task.status !== 'completed'
               void runMutation(
-                supabase
+                () => supabase
                   .from('tasks')
                   .update({
                     status: completed ? 'completed' : 'pending',
@@ -275,12 +454,12 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             events={events}
             busy={busy}
             onCreate={(form) =>
-              runMutation(supabase.from('tasks').insert(form))
+              runMutation(() => supabase.from('tasks').insert(form))
             }
             onToggle={(task) => {
               const completed = task.status !== 'completed'
               void runMutation(
-                supabase
+                () => supabase
                   .from('tasks')
                   .update({
                     status: completed ? 'completed' : 'pending',
@@ -291,7 +470,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             }}
             onDelete={(task) => {
               if (window.confirm(`¿Eliminar la tarea “${task.name}”?`)) {
-                void runMutation(supabase.from('tasks').delete().eq('id', task.id))
+                void runMutation(() => supabase.from('tasks').delete().eq('id', task.id))
               }
             }}
           />
@@ -301,11 +480,11 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             events={events}
             milestones={milestones}
             busy={busy}
-            onCreateEvent={(form) => runMutation(supabase.from('events').insert(form))}
-            onCreateMilestone={(form) => runMutation(supabase.from('milestones').insert(form))}
+            onCreateEvent={(form) => runMutation(() => supabase.from('events').insert(form))}
+            onCreateMilestone={(form) => runMutation(() => supabase.from('milestones').insert(form))}
             onDeleteEvent={(event) => {
               if (window.confirm(`¿Eliminar el evento “${event.name}”?`)) {
-                void runMutation(supabase.from('events').delete().eq('id', event.id))
+                void runMutation(() => supabase.from('events').delete().eq('id', event.id))
               }
             }}
           />
@@ -314,18 +493,20 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
           <SubjectsScreen
             subjects={subjects}
             busy={busy}
-            onCreate={(form) => runMutation(supabase.from('subjects').insert(form))}
+            onCreate={(form) => runMutation(() => supabase.from('subjects').insert(form))}
             onDelete={(subject) => {
               if (window.confirm(`¿Eliminar la materia “${subject.name}”?`)) {
-                void runMutation(supabase.from('subjects').delete().eq('id', subject.id))
+                void runMutation(() => supabase.from('subjects').delete().eq('id', subject.id))
               }
             }}
           />
         )}
+        </motion.div>
+        </AnimatePresence>
       </main>
 
       <nav className="mobile-nav" aria-label="Navegación principal">
-        <Navigation active={screen} onNavigate={setScreen} />
+        <Navigation active={screen} collapsed={false} mobile onNavigate={setScreen} />
         <button
           className="mobile-signout"
           onClick={() => void signOut()}
@@ -335,6 +516,8 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
         </button>
       </nav>
     </div>
+    </MotionConfig>
+    </LazyMotion>
   )
 }
 
@@ -456,26 +639,110 @@ function ErrorNotice({
 
 function Navigation({
   active,
+  collapsed,
+  mobile = false,
   onNavigate,
 }: {
   active: Screen
+  collapsed: boolean
+  mobile?: boolean
   onNavigate: (screen: Screen) => void
 }) {
+  const [openSection, setOpenSection] = useState<string | null>(null)
+
   return (
     <div className="nav-list">
-      {navigation.map((item) => (
-        <button
-          aria-current={active === item.id ? 'page' : undefined}
-          className={`nav-item${active === item.id ? ' active' : ''}`}
-          key={item.id}
-          onClick={() => onNavigate(item.id)}
-          type="button"
-        >
-          <span className="nav-indicator" />
-          {item.label}
-        </button>
-      ))}
+      {navigation.map((section) => {
+        const sectionActive =
+          section.screen === active || section.children?.some((child) => child.id === active)
+        const sectionOpen = !mobile || openSection === section.id
+
+        return (
+          <div className="nav-group" key={section.id}>
+            <motion.button
+              aria-current={sectionActive ? 'page' : undefined}
+              aria-disabled={section.disabled || undefined}
+              aria-expanded={section.children ? sectionOpen : undefined}
+              aria-label={section.label}
+              className={`nav-item${sectionActive ? ' active' : ''}${section.disabled ? ' disabled' : ''}`}
+              disabled={section.disabled}
+              onClick={() => {
+                if (section.screen) onNavigate(section.screen)
+                if (mobile && section.children) {
+                  setOpenSection((current) => current === section.id ? null : section.id)
+                }
+              }}
+              title={collapsed ? section.label : section.disabled ? 'Disponible en una fase posterior' : undefined}
+              type="button"
+              whileTap={{ scale: 0.96 }}
+            >
+              <NavigationIcon name={section.icon} />
+              <span className="nav-label">{section.label}</span>
+              <span className="nav-indicator" />
+            </motion.button>
+            <AnimatePresence initial={false}>
+            {section.children && !collapsed && sectionOpen && (
+              <motion.div
+                animate={{ height: 'auto', opacity: 1 }}
+                className="nav-sub-list"
+                exit={{ height: 0, opacity: 0 }}
+                initial={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.16, ease: 'easeOut' }}
+              >
+                {section.children.map((child) => (
+                  <motion.button
+                    aria-current={active === child.id ? 'page' : undefined}
+                    className={`nav-sub-item${active === child.id ? ' active' : ''}`}
+                    key={child.id}
+                    onClick={() => {
+                      onNavigate(child.id)
+                      setOpenSection(null)
+                    }}
+                    type="button"
+                    whileTap={{ scale: 0.97 }}
+                  >
+                    <NavigationIcon name={child.icon} />
+                    <span>{child.label}</span>
+                  </motion.button>
+                ))}
+              </motion.div>
+            )}
+            </AnimatePresence>
+          </div>
+        )
+      })}
     </div>
+  )
+}
+
+function NavigationIcon({ name }: { name: NavigationIconName }) {
+  const paths: Record<NavigationIconName, string> = {
+    today: 'M12 3v2m0 14v2M5.64 5.64l1.42 1.42m9.88 9.88 1.42 1.42M3 12h2m14 0h2M5.64 18.36l1.42-1.42m9.88-9.88 1.42-1.42M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
+    calendar: 'M8 3v3m8-3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13H4V6a1 1 0 0 1 1-1Zm3 8h2m3 0h2m-7 4h2',
+    tasks: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
+    events: 'M12 3 14.6 8.4 20 9.2l-4 4 .9 5.6-4.9-2.7-4.9 2.7.9-5.6-4-4 5.4-.8L12 3Z',
+    studies: 'M3 9 12 4l9 5-9 5-9-5Zm3 2.2v5.3c3.5 2.7 8.5 2.7 12 0v-5.3M21 9v6',
+    goals: 'M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5m-5 0 8-8m-4 0h4v4',
+    economy: 'M3 6h18v12H3zM3 10h18m-6 4h3',
+    collapse: 'M14 5 7 12l7 7M20 5v14',
+    expand: 'M10 5l7 7-7 7M4 5v14',
+    signout: 'M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7',
+  }
+
+  return (
+    <svg
+      aria-hidden="true"
+      className="nav-icon"
+      fill="none"
+      focusable="false"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="1.7"
+      viewBox="0 0 24 24"
+    >
+      <path d={paths[name]} />
+    </svg>
   )
 }
 
@@ -865,7 +1132,9 @@ function SubjectsScreen({
   onDelete: (subject: SubjectRow) => void
 }) {
   const [name, setName] = useState('')
-  const [color, setColor] = useState('#56E0D0')
+  const [color, setColor] = useState(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--color-accent').trim(),
+  )
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -1035,18 +1304,27 @@ function TaskRowView({
   const isComplete = task.status === 'completed'
   const lateCompletion = isComplete && task.due_at && task.completed_at && task.completed_at > task.due_at
   const overdue = !isComplete && task.due_at && new Date(task.due_at).getTime() < Date.now()
+  const shouldReduceMotion = useReducedMotion()
+  const [burstKey, setBurstKey] = useState(0)
+
+  function toggleTask() {
+    if (!isComplete && !shouldReduceMotion) setBurstKey((key) => key + 1)
+    onToggle()
+  }
 
   return (
     <div className={`task-row${isComplete ? ' is-complete' : ''}`}>
-      <button
+      <motion.button
         aria-label={isComplete ? `Reabrir ${task.name}` : `Completar ${task.name}`}
         className={`check-button${isComplete ? ' checked' : ''}`}
         disabled={busy}
-        onClick={onToggle}
+        onClick={toggleTask}
         type="button"
+        whileTap={{ scale: 0.82 }}
       >
         {isComplete ? '✓' : ''}
-      </button>
+        <AnimatePresence>{burstKey > 0 && <PixelBurst key={burstKey} />}</AnimatePresence>
+      </motion.button>
       <div className="task-main">
         <strong>{task.name}</strong>
         {task.description && <p>{task.description}</p>}
@@ -1063,6 +1341,49 @@ function TaskRowView({
         <button className="icon-button" aria-label={`Eliminar ${task.name}`} onClick={onDelete} type="button">×</button>
       )}
     </div>
+  )
+}
+
+function PixelBurst() {
+  const [visible, setVisible] = useState(true)
+  const particles = [
+    { x: -11, y: -8 },
+    { x: 0, y: -13 },
+    { x: 11, y: -8 },
+    { x: 13, y: 2 },
+    { x: 6, y: 12 },
+    { x: -6, y: 12 },
+    { x: -13, y: 2 },
+  ]
+
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => setVisible(false), 380)
+    return () => window.clearTimeout(timeoutId)
+  }, [])
+
+  return (
+    <AnimatePresence>
+      {visible && (
+        <motion.span
+          animate={{ opacity: 1 }}
+          aria-hidden="true"
+          className="pixel-burst"
+          exit={{ opacity: 0 }}
+          initial={{ opacity: 1 }}
+          transition={{ duration: 0.1 }}
+        >
+          {particles.map((particle, index) => (
+            <motion.i
+              animate={{ x: particle.x, y: particle.y, scale: 1, opacity: 0 }}
+              className="pixel-particle"
+              initial={{ x: 0, y: 0, scale: 0.5, opacity: 1 }}
+              key={index}
+              transition={{ duration: 0.34, ease: 'easeOut' }}
+            />
+          ))}
+        </motion.span>
+      )}
+    </AnimatePresence>
   )
 }
 

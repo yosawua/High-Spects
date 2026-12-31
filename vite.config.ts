@@ -3,6 +3,22 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (
+            id.includes('/node_modules/motion/') ||
+            id.includes('/node_modules/framer-motion/') ||
+            id.includes('/node_modules/motion-dom/') ||
+            id.includes('/node_modules/motion-utils/')
+          ) {
+            return 'motion-vendor'
+          }
+        },
+      },
+    },
+  },
   plugins: [
     react(),
     VitePWA({

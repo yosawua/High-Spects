@@ -40,6 +40,13 @@ export type TaskRow = {
   created_at: string
 }
 
+export type ProfileRow = {
+  id: string
+  theme_id: 'neon-pixel' | 'gris-aqua'
+  created_at: string
+  updated_at: string
+}
+
 type Table<Row, Insert, Update> = {
   Row: Row
   Insert: Insert
@@ -96,6 +103,11 @@ export type Database = {
             | 'completed_at'
           >
         >
+      >
+      profiles: Table<
+        ProfileRow,
+        Pick<ProfileRow, 'id'> & Partial<Pick<ProfileRow, 'theme_id' | 'created_at' | 'updated_at'>>,
+        Partial<Pick<ProfileRow, 'theme_id' | 'updated_at'>>
       >
     }
     Views: Record<string, never>

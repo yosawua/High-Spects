@@ -11,7 +11,7 @@ PWA de organización personal para materias, tareas, eventos e hitos. La interfa
 
 1. Instala las dependencias con `npm install`.
 2. Copia `.env.example` como `.env.local` y completa `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` con la URL y la clave pública anon/publishable de tu proyecto. La URL debe ser la URL raíz del proyecto (por ejemplo, `https://<project-ref>.supabase.co`), sin `/rest/v1`, espacios ni rutas adicionales.
-3. Aplica `supabase/migrations/20261230201400_phase1_core.sql` en Supabase (SQL Editor o Supabase CLI).
+3. Aplica en orden las migraciones de `supabase/migrations/` (SQL Editor o Supabase CLI).
 4. En Supabase Auth, crea el único usuario de la aplicación. El registro público no está habilitado desde el cliente.
 5. Ejecuta `npm run dev`.
 
@@ -21,7 +21,9 @@ En Vercel configura las mismas dos variables públicas para los entornos que use
 
 ## Fase 1
 
-Incluye inicio de sesión, gestión de materias, tareas, eventos e hitos, vista Hoy y calendario mensual. Las políticas RLS limitan cada fila al usuario propietario. Para compilar y validar TypeScript:
+Incluye inicio de sesión, gestión de materias, tareas, eventos e hitos, vista Hoy y calendario mensual. El tema Neón pixel es el predeterminado; se puede cambiar entre Neón pixel y Gris aqua desde el selector de tema. La preferencia se guarda en `localStorage` para aplicarse antes de pintar la interfaz y en `public.profiles` con RLS. Los temas viven en `src/themes/`: cada archivo de tema redefine tokens y el registro está en `src/themes/index.ts`.
+
+Las políticas RLS limitan cada fila al usuario propietario. Para compilar y validar TypeScript:
 
 ```sh
 npm run build

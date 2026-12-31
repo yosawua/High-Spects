@@ -2,6 +2,15 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      try {
+        const savedTheme = localStorage.getItem('high-spects-theme')
+        document.documentElement.dataset.theme =
+          savedTheme && /^[a-z0-9-]+$/.test(savedTheme) ? savedTheme : 'neon-pixel'
+      } catch {
+        document.documentElement.dataset.theme = 'neon-pixel'
+      }
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#101719" />
     <link rel="icon" type="image/png" sizes="48x48" href="/icons/favicon-48x48.png" />
