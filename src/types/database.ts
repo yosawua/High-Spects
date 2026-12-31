@@ -50,6 +50,32 @@ export type ReminderRow = {
   created_at: string
 }
 
+export type ProjectStatus = 'pending' | 'in_progress' | 'completed'
+
+export type ProjectRow = {
+  id: string
+  owner_id: string
+  subject_id: string
+  name: string
+  description: string | null
+  due_at: string | null
+  status: ProjectStatus
+  created_at: string
+  updated_at: string
+}
+
+export type StudyFileRow = {
+  id: string
+  owner_id: string
+  subject_id: string | null
+  task_id: string | null
+  display_name: string
+  object_path: string
+  content_type: string
+  size_bytes: number
+  created_at: string
+}
+
 export type ProfileRow = {
   id: string
   theme_id: 'neon-pixel' | 'gris-aqua'
@@ -119,6 +145,18 @@ export type Database = {
         Pick<ReminderRow, 'remind_at'> &
           Partial<Pick<ReminderRow, 'id' | 'owner_id' | 'task_id' | 'milestone_id' | 'completed_at' | 'created_at'>>,
         Partial<Pick<ReminderRow, 'task_id' | 'milestone_id' | 'remind_at' | 'completed_at'>>
+      >
+      projects: Table<
+        ProjectRow,
+        Pick<ProjectRow, 'subject_id' | 'name'> &
+          Partial<Pick<ProjectRow, 'id' | 'owner_id' | 'description' | 'due_at' | 'status' | 'created_at' | 'updated_at'>>,
+        Partial<Pick<ProjectRow, 'name' | 'description' | 'due_at' | 'status' | 'updated_at'>>
+      >
+      study_files: Table<
+        StudyFileRow,
+        Pick<StudyFileRow, 'display_name' | 'object_path' | 'content_type' | 'size_bytes'> &
+          Partial<Pick<StudyFileRow, 'id' | 'owner_id' | 'subject_id' | 'task_id' | 'created_at'>>,
+        Partial<Pick<StudyFileRow, 'subject_id' | 'task_id' | 'display_name'>>
       >
       profiles: Table<
         ProfileRow,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
+import { useCallback, useEffect, useState, type ChangeEvent, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import {
   AnimatePresence,
   LazyMotion,
@@ -11,9 +11,33 @@ import type { Session } from '@supabase/supabase-js'
 import { APP_TIME_ZONE, currentDateKey, currentMonthKey, dateKey, formatDate, formatDateTime, fromDateTimeInput, toDateTimeInput } from './lib/dates'
 import { clearNetworkFailure, createSupabaseClient, takeNetworkFailure } from './lib/supabase'
 import { applyTheme, getStoredTheme, isThemeId, themes, type ThemeId } from './themes'
-import type { EventRow, MilestoneRow, ReminderRow, SubjectRow, TaskRow } from './types/database'
+import type {
+  EventRow,
+  MilestoneRow,
+  ProjectRow,
+  ProjectStatus,
+  ReminderRow,
+  StudyFileRow,
+  SubjectRow,
+  TaskRow,
+} from './types/database'
 
-type Screen = 'today' | 'calendar' | 'tasks' | 'events' | 'subjects'
+type Screen = 'today' | 'calendar' | 'events' | 'subjects' | 'studyDetail'
+type StudyContext = { kind: 'subject'; subjectId: string } | { kind: 'general' }
+type ProjectForm = Pick<ProjectRow, 'name' | 'description' | 'due_at' | 'status'>
+type StudyFileUpload = Pick<
+  StudyFileRow,
+  'subject_id' | 'task_id' | 'display_name' | 'object_path' | 'content_type' | 'size_bytes'
+>
+const STUDY_FILES_BUCKET = 'study-files'
+const MAX_STUDY_FILE_SIZE = 10 * 1024 * 1024
+const ALLOWED_STUDY_FILE_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+])
 
 function describeSupabaseFailure(cause: unknown, fallback: string) {
   const request = takeNetworkFailure()
@@ -57,10 +81,6 @@ const navigation: NavigationSection[] = [
     label: 'Estudios',
     icon: 'studies',
     screen: 'subjects',
-    children: [
-      { id: 'tasks', label: 'Tareas', icon: 'tasks' },
-      { id: 'subjects', label: 'Materias', icon: 'studies' },
-    ],
   },
   { id: 'goals', label: 'Metas', icon: 'goals', disabled: true },
   { id: 'economy', label: 'Economía', icon: 'economy', disabled: true },
@@ -81,9 +101,9 @@ type NavigationIconName =
 const screenTitles: Record<Screen, string> = {
   today: 'Hoy',
   calendar: 'Calendario',
-  tasks: 'Tareas',
   events: 'Eventos',
-  subjects: 'Materias',
+  subjects: 'Estudios',
+  studyDetail: 'Estudios',
 }
 
 function getStoredSidebarCollapsed() {
@@ -122,6 +142,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
   const [session, setSession] = useState<Session | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [screen, setScreen] = useState<Screen>('today')
+  const [studyContext, setStudyContext] = useState<StudyContext | null>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(getStoredSidebarCollapsed)
   const [subjects, setSubjects] = useState<SubjectRow[]>([])
   const [events, setEvents] = useState<EventRow[]>([])
@@ -129,6 +150,9 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
   const [tasks, setTasks] = useState<TaskRow[]>([])
   const [reminders, setReminders] = useState<ReminderRow[]>([])
   const [reminderTableReady, setReminderTableReady] = useState<boolean | null>(null)
+  const [projects, setProjects] = useState<ProjectRow[]>([])
+  const [studyFiles, setStudyFiles] = useState<StudyFileRow[]>([])
+  const [studyDataReady, setStudyDataReady] = useState<boolean | null>(null)
   const [theme, setTheme] = useState<ThemeId>(getStoredTheme)
   const [themeSaving, setThemeSaving] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -206,6 +230,27 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
         setReminders(reminderData ?? [])
         setReminderTableReady(true)
       }
+
+      const [projectResult, studyFileResult] = await Promise.all([
+        supabase.from('projects').select('*').order('due_at', { nullsFirst: false }),
+        supabase.from('study_files').select('*').order('created_at', { ascending: false }),
+      ])
+      const studyFailure = projectResult.error ?? studyFileResult.error
+      if (studyFailure) {
+        setProjects([])
+        setStudyFiles([])
+        setStudyDataReady(false)
+        const failure = describeSupabaseFailure(
+          new Error(studyFailure.message),
+          'No se pudieron cargar los proyectos y archivos.',
+        )
+        setError(`No se pudieron cargar Estudios: ${failure.message}`)
+        if (failure.retryable) setRetryAction(() => refreshData)
+      } else {
+        setProjects(projectResult.data ?? [])
+        setStudyFiles(studyFileResult.data ?? [])
+        setStudyDataReady(true)
+      }
     } catch (cause) {
       const failure = describeSupabaseFailure(cause, 'No se pudieron cargar tus datos.')
       setError(failure.message)
@@ -223,6 +268,9 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
       setTasks([])
       setReminders([])
       setReminderTableReady(null)
+      setProjects([])
+      setStudyFiles([])
+      setStudyDataReady(null)
       return
     }
     void refreshData()
@@ -317,6 +365,27 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
     }
   }
 
+  async function uploadStudyFile(form: StudyFileUpload, file: File) {
+    return runMutation(async () => {
+      const { error: storageError } = await supabase.storage
+        .from(STUDY_FILES_BUCKET)
+        .upload(form.object_path, file, { contentType: form.content_type, upsert: false })
+      if (storageError) return { error: storageError }
+
+      const { error: metadataError } = await supabase.from('study_files').insert(form)
+      if (metadataError) {
+        const { error: cleanupError } = await supabase.storage
+          .from(STUDY_FILES_BUCKET)
+          .remove([form.object_path])
+        const message = cleanupError
+          ? `${metadataError.message} No se pudo limpiar el archivo subido: ${cleanupError.message}`
+          : metadataError.message
+        return { error: { message } }
+      }
+      return { error: null }
+    })
+  }
+
   async function signOut() {
     setError('')
     try {
@@ -354,6 +423,29 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
     (event) => dateKey(event.starts_at) <= today && dateKey(event.ends_at) >= today,
   )
   const todayMilestones = milestones.filter((milestone) => dateKey(milestone.occurs_at) === today)
+  const selectedSubject =
+    studyContext?.kind === 'subject'
+      ? subjects.find((subject) => subject.id === studyContext.subjectId)
+      : undefined
+  const selectedStudyTasks = tasks.filter((task) =>
+    studyContext?.kind === 'subject'
+      ? task.subject_id === studyContext.subjectId
+      : studyContext?.kind === 'general' && task.subject_id === null,
+  )
+  const selectedStudyProjects = selectedSubject
+    ? projects.filter((project) => project.subject_id === selectedSubject.id)
+    : []
+  const selectedStudyFiles = studyContext
+    ? studyFiles.filter((file) =>
+        studyContext.kind === 'subject'
+          ? file.subject_id === studyContext.subjectId
+          : file.subject_id === null,
+      )
+    : []
+  const navigateTo = (nextScreen: Screen) => {
+    if (nextScreen === 'subjects') setStudyContext(null)
+    setScreen(nextScreen)
+  }
 
   return (
     <LazyMotion features={domAnimation}>
@@ -377,7 +469,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
           </motion.button>
         </div>
         <span className="nav-caption">ESPACIO PERSONAL</span>
-        <Navigation active={screen} collapsed={sidebarCollapsed} onNavigate={setScreen} />
+        <Navigation active={screen} collapsed={sidebarCollapsed} onNavigate={navigateTo} />
         <div className="sidebar-bottom">
           <span className="user-chip">{session.user.email}</span>
           <motion.button
@@ -523,34 +615,6 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             }}
           />
         )}
-        {screen === 'tasks' && (
-          <TasksScreen
-            tasks={tasks}
-            subjects={subjects}
-            events={events}
-            busy={busy}
-            onCreate={(form) =>
-              runMutation(() => supabase.from('tasks').insert(form))
-            }
-            onToggle={(task) => {
-              const completed = task.status !== 'completed'
-              void runMutation(
-                () => supabase
-                  .from('tasks')
-                  .update({
-                    status: completed ? 'completed' : 'pending',
-                    completed_at: completed ? new Date().toISOString() : null,
-                  })
-                  .eq('id', task.id),
-              )
-            }}
-            onDelete={(task) => {
-              if (window.confirm(`¿Eliminar la tarea “${task.name}”?`)) {
-                void runMutation(() => supabase.from('tasks').delete().eq('id', task.id))
-              }
-            }}
-          />
-        )}
         {screen === 'events' && (
           <EventsScreen
             events={events}
@@ -568,11 +632,121 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
         {screen === 'subjects' && (
           <SubjectsScreen
             subjects={subjects}
+            generalTaskCount={tasks.filter((task) => task.subject_id === null && task.status !== 'cancelled').length}
             busy={busy}
             onCreate={(form) => runMutation(() => supabase.from('subjects').insert(form))}
             onDelete={(subject) => {
               if (window.confirm(`¿Eliminar la materia “${subject.name}”?`)) {
-                void runMutation(() => supabase.from('subjects').delete().eq('id', subject.id))
+                void runMutation(async () => {
+                  const { data: linkedProjects, error: projectError } = await supabase
+                    .from('projects')
+                    .select('id')
+                    .eq('subject_id', subject.id)
+                  if (projectError) return { error: projectError }
+                  if (linkedProjects.length) {
+                    return { error: { message: 'Elimina primero los proyectos de esta materia.' } }
+                  }
+                  const { error: fileError } = await supabase
+                    .from('study_files')
+                    .update({ subject_id: null })
+                    .eq('subject_id', subject.id)
+                  if (fileError) return { error: fileError }
+                  const { error: taskError } = await supabase
+                    .from('tasks')
+                    .update({ subject_id: null })
+                    .eq('subject_id', subject.id)
+                  if (taskError) return { error: taskError }
+                  return supabase.from('subjects').delete().eq('id', subject.id)
+                })
+              }
+            }}
+            onOpenGeneral={() => {
+              setStudyContext({ kind: 'general' })
+              setScreen('studyDetail')
+            }}
+            onOpenSubject={(subject) => {
+              setStudyContext({ kind: 'subject', subjectId: subject.id })
+              setScreen('studyDetail')
+            }}
+          />
+        )}
+        {screen === 'studyDetail' && studyContext && (
+          <StudyWorkspace
+            key={studyContext.kind === 'general' ? 'general' : studyContext.subjectId}
+            isGeneral={studyContext.kind === 'general'}
+            subject={selectedSubject ?? null}
+            tasks={selectedStudyTasks}
+            projects={selectedStudyProjects}
+            files={selectedStudyFiles}
+            allTasks={tasks}
+            events={events}
+            busy={busy}
+            studyDataReady={studyDataReady}
+            supabase={supabase}
+            userId={session.user.id}
+            onBack={() => navigateTo('subjects')}
+            onCreateTask={(form) => runMutation(() => supabase.from('tasks').insert(form))}
+            onToggleTask={(task) => {
+              const completed = task.status !== 'completed'
+              void runMutation(() =>
+                supabase
+                  .from('tasks')
+                  .update({
+                    status: completed ? 'completed' : 'pending',
+                    completed_at: completed ? new Date().toISOString() : null,
+                  })
+                  .eq('id', task.id),
+              )
+            }}
+            onDeleteTask={(task) => {
+              if (window.confirm(`¿Eliminar la tarea “${task.name}”? Sus archivos adjuntos se conservarán en Estudios.`)) {
+                void runMutation(async () => {
+                  const { error: fileError } = await supabase
+                    .from('study_files')
+                    .update({ task_id: null })
+                    .eq('task_id', task.id)
+                  if (fileError) return { error: fileError }
+                  return supabase.from('tasks').delete().eq('id', task.id)
+                })
+              }
+            }}
+            onCreateProject={(form) =>
+              runMutation(() => supabase.from('projects').insert(form))
+            }
+            onUpdateProject={(projectId, form) =>
+              runMutation(() =>
+                supabase
+                  .from('projects')
+                  .update({ ...form, updated_at: new Date().toISOString() })
+                  .eq('id', projectId),
+              )
+            }
+            onToggleProject={(project) =>
+              void runMutation(() =>
+                supabase
+                  .from('projects')
+                  .update({
+                    status: project.status === 'completed' ? 'pending' : 'completed',
+                    updated_at: new Date().toISOString(),
+                  })
+                  .eq('id', project.id),
+              )
+            }
+            onDeleteProject={(project) => {
+              if (window.confirm(`¿Eliminar el proyecto “${project.name}”?`)) {
+                void runMutation(() => supabase.from('projects').delete().eq('id', project.id))
+              }
+            }}
+            onUploadFile={uploadStudyFile}
+            onDeleteFile={(file) => {
+              if (window.confirm(`¿Borrar el archivo “${file.display_name}”?`)) {
+                void runMutation(async () => {
+                  const { error: storageError } = await supabase.storage
+                    .from(STUDY_FILES_BUCKET)
+                    .remove([file.object_path])
+                  if (storageError) return { error: storageError }
+                  return supabase.from('study_files').delete().eq('id', file.id)
+                })
               }
             }}
           />
@@ -582,7 +756,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
       </main>
 
       <nav className="mobile-nav" aria-label="Navegación principal">
-        <Navigation active={screen} collapsed={false} mobile onNavigate={setScreen} />
+        <Navigation active={screen} collapsed={false} mobile onNavigate={navigateTo} />
         <button
           className="mobile-signout"
           onClick={() => void signOut()}
@@ -730,7 +904,9 @@ function Navigation({
     <div className="nav-list">
       {navigation.map((section) => {
         const sectionActive =
-          section.screen === active || section.children?.some((child) => child.id === active)
+          section.screen === active ||
+          (section.id === 'studies' && active === 'studyDetail') ||
+          section.children?.some((child) => child.id === active)
         const sectionOpen = !mobile || openSection === section.id
 
         return (
@@ -916,6 +1092,7 @@ function TasksScreen({
   tasks,
   subjects,
   events,
+  fixedSubjectId,
   busy,
   onCreate,
   onToggle,
@@ -924,6 +1101,7 @@ function TasksScreen({
   tasks: TaskRow[]
   subjects: SubjectRow[]
   events: EventRow[]
+  fixedSubjectId: string | null
   busy: boolean
   onCreate: (form: {
     name: string
@@ -938,7 +1116,6 @@ function TasksScreen({
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [dueAt, setDueAt] = useState('')
-  const [subjectId, setSubjectId] = useState('')
   const [eventId, setEventId] = useState('')
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -947,14 +1124,13 @@ function TasksScreen({
       name: name.trim(),
       description: description.trim() || null,
       due_at: dueAt ? fromDateTimeInput(dueAt) : null,
-      subject_id: subjectId || null,
+      subject_id: fixedSubjectId,
       event_id: eventId || null,
     })
     if (created) {
       setName('')
       setDescription('')
       setDueAt('')
-      setSubjectId('')
       setEventId('')
     }
   }
@@ -978,13 +1154,6 @@ function TasksScreen({
           <label>
             Fecha límite <span className="optional">opcional</span>
             <input onChange={(event) => setDueAt(event.target.value)} type="datetime-local" value={dueAt} />
-          </label>
-          <label>
-            Materia <span className="optional">opcional</span>
-            <select onChange={(event) => setSubjectId(event.target.value)} value={subjectId}>
-              <option value="">Sin materia</option>
-              {subjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.name}</option>)}
-            </select>
           </label>
           <label>
             Evento <span className="optional">opcional</span>
@@ -1198,14 +1367,20 @@ function EventCard({
 
 function SubjectsScreen({
   subjects,
+  generalTaskCount,
   busy,
   onCreate,
   onDelete,
+  onOpenGeneral,
+  onOpenSubject,
 }: {
   subjects: SubjectRow[]
+  generalTaskCount: number
   busy: boolean
   onCreate: (form: { name: string; color: string }) => Promise<boolean>
   onDelete: (subject: SubjectRow) => void
+  onOpenGeneral: () => void
+  onOpenSubject: (subject: SubjectRow) => void
 }) {
   const [name, setName] = useState('')
   const [color, setColor] = useState(() =>
@@ -1236,13 +1411,25 @@ function SubjectsScreen({
         </form>
       </section>
       <section className="panel">
-        <PanelHeading title="Tus materias" count={subjects.length} />
+        <PanelHeading title="Estudios" count={subjects.length} />
+        <button className="general-study-card" onClick={onOpenGeneral} type="button">
+          <span className="general-study-mark">G</span>
+          <span>
+            <strong>General</strong>
+            <small>{generalTaskCount} tareas sin materia</small>
+          </span>
+          <span aria-hidden="true">→</span>
+        </button>
+        <h3 className="subject-list-heading">Materias</h3>
         {subjects.length ? (
           <div className="subject-list">
             {subjects.map((subject) => (
               <div className="subject-row" key={subject.id}>
-                <span className="subject-swatch" style={{ backgroundColor: subject.color }} />
-                <strong>{subject.name}</strong>
+                <button className="subject-open" onClick={() => onOpenSubject(subject)} type="button">
+                  <span className="subject-swatch" style={{ backgroundColor: subject.color }} />
+                  <strong>{subject.name}</strong>
+                  <span className="subject-open-label">Ver estudio →</span>
+                </button>
                 <button className="text-button danger-text" onClick={() => onDelete(subject)} type="button">
                   Eliminar
                 </button>
@@ -1250,11 +1437,538 @@ function SubjectsScreen({
             ))}
           </div>
         ) : (
-          <EmptyState title="Agrega tu primera materia" detail="Podrás asignarla a tareas y distinguirla por color." />
+          <EmptyState title="Agrega tu primera materia" detail="Cada materia tendrá tareas, proyectos y archivos." />
         )}
       </section>
     </div>
   )
+}
+
+function StudyWorkspace({
+  subject,
+  isGeneral,
+  tasks,
+  projects,
+  files,
+  allTasks,
+  events,
+  busy,
+  studyDataReady,
+  supabase,
+  userId,
+  onBack,
+  onCreateTask,
+  onToggleTask,
+  onDeleteTask,
+  onCreateProject,
+  onUpdateProject,
+  onToggleProject,
+  onDeleteProject,
+  onUploadFile,
+  onDeleteFile,
+}: {
+  subject: SubjectRow | null
+  isGeneral: boolean
+  tasks: TaskRow[]
+  projects: ProjectRow[]
+  files: StudyFileRow[]
+  allTasks: TaskRow[]
+  events: EventRow[]
+  busy: boolean
+  studyDataReady: boolean | null
+  supabase: ReturnType<typeof createSupabaseClient>
+  userId: string
+  onBack: () => void
+  onCreateTask: (form: {
+    name: string
+    description: string | null
+    due_at: string | null
+    subject_id: string | null
+    event_id: string | null
+  }) => Promise<boolean>
+  onToggleTask: (task: TaskRow) => void
+  onDeleteTask: (task: TaskRow) => void
+  onCreateProject: (form: ProjectForm & { subject_id: string }) => Promise<boolean>
+  onUpdateProject: (projectId: string, form: ProjectForm) => Promise<boolean>
+  onToggleProject: (project: ProjectRow) => void
+  onDeleteProject: (project: ProjectRow) => void
+  onUploadFile: (form: StudyFileUpload, file: File) => Promise<boolean>
+  onDeleteFile: (file: StudyFileRow) => void
+}) {
+  const [activeTab, setActiveTab] = useState<'tasks' | 'projects' | 'files'>('tasks')
+
+  if (!isGeneral && !subject) {
+    return (
+      <section className="panel">
+        <p role="alert">Esta materia ya no está disponible.</p>
+        <button className="secondary-button" onClick={onBack} type="button">Volver a Estudios</button>
+      </section>
+    )
+  }
+
+  const subjectId = subject?.id ?? null
+  const tabs = isGeneral
+    ? [{ id: 'tasks' as const, label: 'Tareas' }, { id: 'files' as const, label: 'Archivos' }]
+    : [
+        { id: 'tasks' as const, label: 'Tareas' },
+        { id: 'projects' as const, label: 'Proyectos' },
+        { id: 'files' as const, label: 'Archivos' },
+      ]
+
+  return (
+    <div className="page-content study-workspace">
+      <header className="study-heading">
+        <button className="secondary-button" onClick={onBack} type="button">← Estudios</button>
+        <div className="study-title">
+          {subject && <span className="subject-swatch" style={{ backgroundColor: subject.color }} />}
+          <div>
+            <span className="eyebrow">{isGeneral ? 'TAREAS SIN MATERIA' : 'MATERIA'}</span>
+            <h2>{isGeneral ? 'General' : subject?.name}</h2>
+          </div>
+        </div>
+      </header>
+
+      <div className="study-tabs" role="tablist" aria-label="Secciones de estudio">
+        {tabs.map((tab) => (
+          <button
+            aria-selected={activeTab === tab.id}
+            className={`study-tab${activeTab === tab.id ? ' active' : ''}`}
+            id={`study-tab-${tab.id}`}
+            key={tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            role="tab"
+            type="button"
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <section
+        aria-labelledby={`study-tab-${activeTab}`}
+        className="study-tab-panel"
+        role="tabpanel"
+      >
+        {activeTab === 'tasks' && (
+          <TasksScreen
+            tasks={tasks}
+            subjects={subject ? [subject] : []}
+            events={events}
+            fixedSubjectId={subjectId}
+            busy={busy}
+            onCreate={onCreateTask}
+            onToggle={onToggleTask}
+            onDelete={onDeleteTask}
+          />
+        )}
+        {activeTab === 'projects' && subject && (
+          <ProjectsPanel
+            subjectId={subject.id}
+            projects={projects}
+            busy={busy}
+            ready={studyDataReady === true}
+            onCreate={onCreateProject}
+            onUpdate={onUpdateProject}
+            onToggle={onToggleProject}
+            onDelete={onDeleteProject}
+          />
+        )}
+        {activeTab === 'files' && (
+          <FilesPanel
+            subjectId={subjectId}
+            tasks={tasks.filter((task) => task.status !== 'cancelled')}
+            files={files}
+            allTasks={allTasks}
+            ready={studyDataReady === true}
+            busy={busy}
+            userId={userId}
+            supabase={supabase}
+            onUpload={onUploadFile}
+            onDelete={onDeleteFile}
+          />
+        )}
+      </section>
+    </div>
+  )
+}
+
+function ProjectsPanel({
+  subjectId,
+  projects,
+  busy,
+  ready,
+  onCreate,
+  onUpdate,
+  onToggle,
+  onDelete,
+}: {
+  subjectId: string
+  projects: ProjectRow[]
+  busy: boolean
+  ready: boolean
+  onCreate: (form: ProjectForm & { subject_id: string }) => Promise<boolean>
+  onUpdate: (projectId: string, form: ProjectForm) => Promise<boolean>
+  onToggle: (project: ProjectRow) => void
+  onDelete: (project: ProjectRow) => void
+}) {
+  const [editingProject, setEditingProject] = useState<ProjectRow | null>(null)
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const [dueAt, setDueAt] = useState('')
+  const [status, setStatus] = useState<ProjectStatus>('pending')
+
+  function resetForm() {
+    setEditingProject(null)
+    setName('')
+    setDescription('')
+    setDueAt('')
+    setStatus('pending')
+  }
+
+  function editProject(project: ProjectRow) {
+    setEditingProject(project)
+    setName(project.name)
+    setDescription(project.description ?? '')
+    setDueAt(project.due_at ? toDateTimeInput(project.due_at) : '')
+    setStatus(project.status)
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form: ProjectForm = {
+      name: name.trim(),
+      description: description.trim() || null,
+      due_at: dueAt ? fromDateTimeInput(dueAt) : null,
+      status,
+    }
+    const saved = editingProject
+      ? await onUpdate(editingProject.id, form)
+      : await onCreate({ ...form, subject_id: subjectId })
+    if (saved) resetForm()
+  }
+
+  if (!ready) {
+    return (
+      <section className="panel">
+        <p className="study-setup-notice">
+          Aplica la migración <code>20261230230000_studies_projects_files.sql</code> para habilitar proyectos.
+        </p>
+      </section>
+    )
+  }
+
+  return (
+    <div className="page-content">
+      <section className="panel form-panel">
+        <PanelHeading title={editingProject ? 'Editar proyecto' : 'Nuevo proyecto'} />
+        <form className="form-grid" onSubmit={(event) => void submit(event)}>
+          <label className="field-wide">
+            Nombre
+            <input maxLength={160} onChange={(event) => setName(event.target.value)} required value={name} />
+          </label>
+          <label className="field-wide">
+            Descripción <span className="optional">opcional</span>
+            <textarea onChange={(event) => setDescription(event.target.value)} rows={2} value={description} />
+          </label>
+          <label>
+            Fecha objetivo <span className="optional">opcional</span>
+            <input onChange={(event) => setDueAt(event.target.value)} type="datetime-local" value={dueAt} />
+          </label>
+          <label>
+            Estado
+            <select onChange={(event) => setStatus(event.target.value as ProjectStatus)} value={status}>
+              <option value="pending">Pendiente</option>
+              <option value="in_progress">En progreso</option>
+              <option value="completed">Completado</option>
+            </select>
+          </label>
+          <div className="field-action day-form-buttons">
+            <button className="primary-button" disabled={busy || !name.trim()} type="submit">
+              {busy ? 'Guardando…' : editingProject ? 'Guardar cambios' : 'Crear proyecto'}
+            </button>
+            {editingProject && <button className="secondary-button" onClick={resetForm} type="button">Cancelar</button>}
+          </div>
+        </form>
+      </section>
+      <section className="panel">
+        <PanelHeading title="Proyectos" count={projects.length} />
+        {projects.length ? (
+          <div className="project-list">
+            {projects.map((project) => (
+              <article className="project-card" key={project.id}>
+                <div className="project-card-heading">
+                  <div>
+                    <span className={`project-status status-${project.status}`}>
+                      {project.status === 'completed' ? 'Completado' : project.status === 'in_progress' ? 'En progreso' : 'Pendiente'}
+                    </span>
+                    <h3>{project.name}</h3>
+                    {project.description && <p>{project.description}</p>}
+                    {project.due_at && <span className="project-due">Objetivo · {formatDateTime(project.due_at)}</span>}
+                  </div>
+                </div>
+                <div className="project-actions">
+                  <button className="secondary-button" disabled={busy} onClick={() => onToggle(project)} type="button">
+                    {project.status === 'completed' ? 'Reabrir' : 'Completar'}
+                  </button>
+                  <button className="secondary-button" disabled={busy} onClick={() => editProject(project)} type="button">Editar</button>
+                  <button className="text-button danger-text" disabled={busy} onClick={() => onDelete(project)} type="button">Borrar</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <EmptyState title="Sin proyectos" detail="Crea un proyecto para organizar el trabajo de esta materia." />
+        )}
+      </section>
+    </div>
+  )
+}
+
+function FilesPanel({
+  subjectId,
+  tasks,
+  files,
+  allTasks,
+  ready,
+  busy,
+  userId,
+  supabase,
+  onUpload,
+  onDelete,
+}: {
+  subjectId: string | null
+  tasks: TaskRow[]
+  files: StudyFileRow[]
+  allTasks: TaskRow[]
+  ready: boolean
+  busy: boolean
+  userId: string
+  supabase: ReturnType<typeof createSupabaseClient>
+  onUpload: (form: StudyFileUpload, file: File) => Promise<boolean>
+  onDelete: (file: StudyFileRow) => void
+}) {
+  const [taskId, setTaskId] = useState('')
+  const [error, setError] = useState('')
+  const tasksForUpload = tasks.filter((task) => task.status !== 'completed')
+  const taskById = new Map(allTasks.map((task) => [task.id, task]))
+
+  async function upload(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    if (!file) return
+    setError('')
+    if (file.size > MAX_STUDY_FILE_SIZE) {
+      setError('El archivo supera el límite de 10 MB.')
+      input.value = ''
+      return
+    }
+    if (!ALLOWED_STUDY_FILE_TYPES.has(file.type)) {
+      setError('Solo se permiten PDF e imágenes JPG, PNG, WebP o GIF.')
+      input.value = ''
+      return
+    }
+
+    const safeName = file.name.replace(/[^\w.-]+/g, '_').replace(/^\.+/, '').slice(0, 120) || 'archivo'
+    const uploadForm: StudyFileUpload = {
+      subject_id: subjectId,
+      task_id: taskId || null,
+      display_name: file.name,
+      object_path: `${userId}/${crypto.randomUUID()}-${safeName}`,
+      content_type: file.type,
+      size_bytes: file.size,
+    }
+    if (await onUpload(uploadForm, file)) {
+      setTaskId('')
+      input.value = ''
+    }
+  }
+
+  if (!ready) {
+    return (
+      <section className="panel">
+        <p className="study-setup-notice">
+          Aplica la migración <code>20261230230000_studies_projects_files.sql</code> para habilitar archivos.
+        </p>
+      </section>
+    )
+  }
+
+  return (
+    <div className="page-content">
+      <section className="panel form-panel">
+        <PanelHeading title="Agregar archivo" />
+        <div className="file-upload-controls">
+          <label>
+            Adjuntar a una tarea <span className="optional">opcional</span>
+            <select onChange={(event) => setTaskId(event.target.value)} value={taskId}>
+              <option value="">Solo en esta sección</option>
+              {tasksForUpload.map((task) => <option key={task.id} value={task.id}>{task.name}</option>)}
+            </select>
+          </label>
+          <label className="file-picker">
+            Selecciona un PDF o imagen (máx. 10 MB)
+            <input
+              accept="application/pdf,image/jpeg,image/png,image/webp,image/gif"
+              disabled={busy}
+              onChange={(event) => void upload(event)}
+              type="file"
+            />
+          </label>
+        </div>
+        {error && <p className="file-error" role="alert">{error}</p>}
+      </section>
+      <section className="panel">
+        <PanelHeading title="Archivos" count={files.length} />
+        {files.length ? (
+          <div className="study-file-list">
+            {files.map((file) => (
+              <StudyFileCard
+                file={file}
+                taskName={file.task_id ? taskById.get(file.task_id)?.name : undefined}
+                supabase={supabase}
+                busy={busy}
+                onDelete={() => onDelete(file)}
+                key={file.id}
+              />
+            ))}
+          </div>
+        ) : (
+          <EmptyState title="Sin archivos" detail="Los archivos de esta sección aparecerán aquí." />
+        )}
+      </section>
+    </div>
+  )
+}
+
+function StudyFileCard({
+  file,
+  taskName,
+  supabase,
+  busy,
+  onDelete,
+}: {
+  file: StudyFileRow
+  taskName?: string
+  supabase: ReturnType<typeof createSupabaseClient>
+  busy: boolean
+  onDelete: () => void
+}) {
+  const [preparedFile, setPreparedFile] = useState<File | null>(null)
+  const [working, setWorking] = useState(false)
+  const [error, setError] = useState('')
+
+  async function openFile() {
+    setError('')
+    const tab = window.open('about:blank', '_blank')
+    if (tab) tab.opener = null
+    setWorking(true)
+    try {
+      const { data, error: signedError } = await supabase.storage
+        .from(STUDY_FILES_BUCKET)
+        .createSignedUrl(file.object_path, 300)
+      if (signedError) throw new Error(signedError.message)
+      if (tab) tab.location.href = data.signedUrl
+      else window.location.assign(data.signedUrl)
+    } catch (cause) {
+      tab?.close()
+      setError(cause instanceof Error ? cause.message : 'No se pudo abrir el archivo.')
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function prepareForSharing() {
+    setError('')
+    setWorking(true)
+    try {
+      const { data, error: downloadError } = await supabase.storage
+        .from(STUDY_FILES_BUCKET)
+        .download(file.object_path)
+      if (downloadError) throw new Error(downloadError.message)
+      setPreparedFile(new File([data], file.display_name, { type: file.content_type }))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'No se pudo preparar el archivo.')
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function shareFile() {
+    if (!preparedFile) return
+    setError('')
+    if (
+      typeof navigator.share === 'function' &&
+      typeof navigator.canShare === 'function' &&
+      navigator.canShare({ files: [preparedFile] })
+    ) {
+      try {
+        await navigator.share({ files: [preparedFile], title: file.display_name })
+      } catch (cause) {
+        if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
+          setError(cause instanceof Error ? cause.message : 'No se pudo compartir el archivo.')
+        }
+      }
+      return
+    }
+
+    const tab = window.open('about:blank', '_blank')
+    if (tab) tab.opener = null
+    setWorking(true)
+    try {
+      const { data, error: signedError } = await supabase.storage
+        .from(STUDY_FILES_BUCKET)
+        .createSignedUrl(file.object_path, 86400)
+      if (signedError) throw new Error(signedError.message)
+      const message = `${file.display_name}: ${data.signedUrl}`
+      const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(message)}`
+      if (tab) tab.location.href = whatsappUrl
+      else window.location.assign(whatsappUrl)
+    } catch (cause) {
+      tab?.close()
+      setError(cause instanceof Error ? cause.message : 'No se pudo crear el enlace temporal.')
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  return (
+    <article className="study-file-card">
+      <div className="study-file-info">
+        <span className="file-type-mark">{file.content_type === 'application/pdf' ? 'PDF' : 'IMG'}</span>
+        <div>
+          <strong>{file.display_name}</strong>
+          <small>
+            {formatFileSize(file.size_bytes)}
+            {taskName ? ` · Tarea: ${taskName}` : ''}
+          </small>
+        </div>
+      </div>
+      <div className="study-file-actions">
+        <button className="secondary-button" disabled={busy || working} onClick={() => void openFile()} type="button">
+          Abrir
+        </button>
+        <button
+          className="secondary-button"
+          disabled={busy || working}
+          onClick={() => preparedFile ? void shareFile() : void prepareForSharing()}
+          type="button"
+        >
+          {working ? 'Preparando…' : preparedFile ? 'Compartir' : 'Preparar para compartir'}
+        </button>
+        <button className="text-button danger-text" disabled={busy || working} onClick={onDelete} type="button">
+          Borrar
+        </button>
+      </div>
+      {preparedFile && <span className="file-prepared-status">Archivo descargado y listo para compartir.</span>}
+      {error && <p className="file-error" role="alert">{error}</p>}
+    </article>
+  )
+}
+
+function formatFileSize(bytes: number) {
+  return bytes < 1024 * 1024
+    ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+    : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 type DayTaskForm = Pick<TaskRow, 'name' | 'description' | 'due_at'>

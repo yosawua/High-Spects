@@ -35,3 +35,33 @@ El calendario abre una vista de día al seleccionar una fecha. Incluye tareas, e
 recordatorios en una línea horaria; tareas, eventos y recordatorios se pueden editar y borrar, y
 las tareas y recordatorios se pueden completar. Antes de usar recordatorios, aplica la migración
 `20261230224500_day_view_reminders.sql` en Supabase.
+
+## Fase 4: Estudios, proyectos y archivos
+
+En **Estudios** se agrupan las tareas por materia o en **General**. Cada materia
+tiene secciones de Tareas, Proyectos y Archivos; los proyectos requieren nombre
+y materia, y permiten descripción, fecha objetivo y estado. Los archivos se
+guardan en el bucket privado `study-files`, dentro de una carpeta con el ID del
+usuario. Se aceptan PDF, JPEG, PNG, WebP y GIF de hasta 10 MiB. Abrir crea un
+enlace firmado temporal; compartir primero descarga el archivo y usa el diálogo
+nativo cuando el navegador lo admite, o un enlace firmado de 24 horas para
+WhatsApp.
+
+Para habilitar esta fase sin borrar ni modificar los datos existentes:
+
+1. Aplica **una sola vez** `supabase/migrations/20261230230000_studies_projects_files.sql`
+   después de las migraciones de las fases anteriores. En el SQL Editor de
+   Supabase, abre el archivo local, copia todo su contenido, pégalo en una nueva
+   consulta y ejecútala en el proyecto correcto. Alternativamente, con Supabase
+   CLI vinculado al proyecto correcto, ejecuta `supabase db push`.
+2. La migración crea las tablas `projects` y `study_files`, habilita RLS y crea
+   las políticas de propietario. También crea o configura el bucket privado
+   `study-files`, con límite y tipos MIME permitidos, y sus políticas de acceso
+   por carpeta de usuario. No hace falta crear el bucket ni políticas a mano en
+   Storage.
+3. En Supabase **Storage → Buckets**, confirma que `study-files` aparece como
+   privado y que su límite es 10 MiB. No hagas público el bucket ni agregues
+   políticas abiertas.
+4. Recarga la aplicación. Si la migración todavía no está aplicada, las tareas
+   y funciones existentes siguen disponibles, y Proyectos/Archivos muestran que
+   falta aplicarla.
