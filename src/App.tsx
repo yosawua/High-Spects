@@ -8,10 +8,10 @@ import {
   useReducedMotion,
 } from 'motion/react'
 import type { Session } from '@supabase/supabase-js'
-import { APP_TIME_ZONE, currentDateKey, currentMonthKey, dateKey, formatDate, formatDateTime, fromDateTimeInput } from './lib/dates'
+import { APP_TIME_ZONE, currentDateKey, currentMonthKey, dateKey, formatDate, formatDateTime, fromDateTimeInput, toDateTimeInput } from './lib/dates'
 import { clearNetworkFailure, createSupabaseClient, takeNetworkFailure } from './lib/supabase'
 import { applyTheme, getStoredTheme, isThemeId, themes, type ThemeId } from './themes'
-import type { EventRow, MilestoneRow, SubjectRow, TaskRow } from './types/database'
+import type { EventRow, MilestoneRow, ReminderRow, SubjectRow, TaskRow } from './types/database'
 
 type Screen = 'today' | 'calendar' | 'tasks' | 'events' | 'subjects'
 
@@ -127,6 +127,8 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
   const [events, setEvents] = useState<EventRow[]>([])
   const [milestones, setMilestones] = useState<MilestoneRow[]>([])
   const [tasks, setTasks] = useState<TaskRow[]>([])
+  const [reminders, setReminders] = useState<ReminderRow[]>([])
+  const [reminderTableReady, setReminderTableReady] = useState<boolean | null>(null)
   const [theme, setTheme] = useState<ThemeId>(getStoredTheme)
   const [themeSaving, setThemeSaving] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -186,6 +188,24 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
       setEvents(eventResult.data ?? [])
       setMilestones(milestoneResult.data ?? [])
       setTasks(taskResult.data ?? [])
+
+      const { data: reminderData, error: reminderError } = await supabase
+        .from('reminders')
+        .select('*')
+        .order('remind_at')
+      if (reminderError) {
+        setReminders([])
+        setReminderTableReady(false)
+        const failure = describeSupabaseFailure(
+          new Error(reminderError.message),
+          'No se pudieron cargar los recordatorios.',
+        )
+        setError(`No se pudieron cargar los recordatorios: ${failure.message}`)
+        if (failure.retryable) setRetryAction(() => refreshData)
+      } else {
+        setReminders(reminderData ?? [])
+        setReminderTableReady(true)
+      }
     } catch (cause) {
       const failure = describeSupabaseFailure(cause, 'No se pudieron cargar tus datos.')
       setError(failure.message)
@@ -201,6 +221,8 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
       setEvents([])
       setMilestones([])
       setTasks([])
+      setReminders([])
+      setReminderTableReady(null)
       return
     }
     void refreshData()
@@ -444,7 +466,61 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             tasks={tasks}
             events={events}
             milestones={milestones}
+            reminders={reminders}
+            reminderTableReady={reminderTableReady}
             subjects={subjects}
+            busy={busy}
+            onCreateTask={(form) => runMutation(() => supabase.from('tasks').insert(form))}
+            onUpdateTask={(taskId, form) =>
+              runMutation(() => supabase.from('tasks').update(form).eq('id', taskId))
+            }
+            onToggleTask={(task) => {
+              const completed = task.status !== 'completed'
+              void runMutation(() =>
+                supabase
+                  .from('tasks')
+                  .update({
+                    status: completed ? 'completed' : 'pending',
+                    completed_at: completed ? new Date().toISOString() : null,
+                  })
+                  .eq('id', task.id),
+              )
+            }}
+            onDeleteTask={(task) => {
+              if (window.confirm(`¿Eliminar la tarea “${task.name}”?`)) {
+                void runMutation(() => supabase.from('tasks').delete().eq('id', task.id))
+              }
+            }}
+            onCreateEvent={(form) => runMutation(() => supabase.from('events').insert(form))}
+            onUpdateEvent={(eventId, form) =>
+              runMutation(() => supabase.from('events').update(form).eq('id', eventId))
+            }
+            onDeleteEvent={(event) => {
+              if (window.confirm(`¿Eliminar el evento “${event.name}”?`)) {
+                void runMutation(() => supabase.from('events').delete().eq('id', event.id))
+              }
+            }}
+            onCreateReminder={(form) =>
+              runMutation(() => supabase.from('reminders').insert(form))
+            }
+            onUpdateReminder={(reminderId, form) =>
+              runMutation(() => supabase.from('reminders').update(form).eq('id', reminderId))
+            }
+            onToggleReminder={(reminder) => {
+              void runMutation(() =>
+                supabase
+                  .from('reminders')
+                  .update({
+                    completed_at: reminder.completed_at ? null : new Date().toISOString(),
+                  })
+                  .eq('id', reminder.id),
+              )
+            }}
+            onDeleteReminder={(reminder) => {
+              if (window.confirm('¿Eliminar este recordatorio?')) {
+                void runMutation(() => supabase.from('reminders').delete().eq('id', reminder.id))
+              }
+            }}
           />
         )}
         {screen === 'tasks' && (
@@ -1181,18 +1257,57 @@ function SubjectsScreen({
   )
 }
 
+type DayTaskForm = Pick<TaskRow, 'name' | 'description' | 'due_at'>
+type DayEventForm = Pick<EventRow, 'name' | 'starts_at' | 'ends_at'>
+type DayReminderForm = Pick<ReminderRow, 'task_id' | 'milestone_id' | 'remind_at'>
+
+type CalendarDayEntry =
+  | { kind: 'task'; item: TaskRow; time: string }
+  | { kind: 'event'; item: EventRow; time: string }
+  | { kind: 'milestone'; item: MilestoneRow; time: string }
+  | { kind: 'reminder'; item: ReminderRow; time: string }
+
 function CalendarScreen({
   tasks,
   events,
   milestones,
+  reminders,
+  reminderTableReady,
   subjects,
+  busy,
+  onCreateTask,
+  onUpdateTask,
+  onToggleTask,
+  onDeleteTask,
+  onCreateEvent,
+  onUpdateEvent,
+  onDeleteEvent,
+  onCreateReminder,
+  onUpdateReminder,
+  onToggleReminder,
+  onDeleteReminder,
 }: {
   tasks: TaskRow[]
   events: EventRow[]
   milestones: MilestoneRow[]
+  reminders: ReminderRow[]
+  reminderTableReady: boolean | null
   subjects: SubjectRow[]
+  busy: boolean
+  onCreateTask: (form: DayTaskForm) => Promise<boolean>
+  onUpdateTask: (taskId: string, form: DayTaskForm) => Promise<boolean>
+  onToggleTask: (task: TaskRow) => void
+  onDeleteTask: (task: TaskRow) => void
+  onCreateEvent: (form: DayEventForm & { parent_event_id: null }) => Promise<boolean>
+  onUpdateEvent: (eventId: string, form: DayEventForm) => Promise<boolean>
+  onDeleteEvent: (event: EventRow) => void
+  onCreateReminder: (form: DayReminderForm) => Promise<boolean>
+  onUpdateReminder: (reminderId: string, form: DayReminderForm) => Promise<boolean>
+  onToggleReminder: (reminder: ReminderRow) => void
+  onDeleteReminder: (reminder: ReminderRow) => void
 }) {
   const [monthKey, setMonthKey] = useState(currentMonthKey)
+  const [selectedDate, setSelectedDate] = useState<string | null>(null)
   const [year, month] = monthKey.split('-').map(Number)
   const firstDay = new Date(Date.UTC(year, month - 1, 1))
   firstDay.setUTCDate(firstDay.getUTCDate() - ((firstDay.getUTCDay() + 6) % 7))
@@ -1203,6 +1318,8 @@ function CalendarScreen({
   })
   const subjectById = new Map(subjects.map((subject) => [subject.id, subject]))
   const eventById = new Map(events.map((event) => [event.id, event]))
+  const milestoneById = new Map(milestones.map((milestone) => [milestone.id, milestone]))
+  const closeDayPanel = useCallback(() => setSelectedDate(null), [])
   const monthTitle = new Intl.DateTimeFormat('es-MX', {
     timeZone: 'UTC',
     month: 'long',
@@ -1239,13 +1356,18 @@ function CalendarScreen({
             const dayTasks = tasks.filter(
               (task) => task.due_at && dateKey(task.due_at) === key && task.status !== 'cancelled',
             )
+            const dayReminders = reminders.filter((reminder) => dateKey(reminder.remind_at) === key)
             return (
-              <div
+              <button
+                aria-label={`Abrir ${formatDate(new Date(`${key}T18:00:00.000Z`))}`}
+                aria-pressed={selectedDate === key}
                 className={`calendar-day${key.startsWith(monthKey) ? '' : ' outside-month'}${key === currentDateKey() ? ' is-today' : ''}`}
                 key={key}
+                onClick={() => setSelectedDate(key)}
+                type="button"
               >
                 <span className="day-number">{day.getUTCDate()}</span>
-                <div className="day-items">
+                <span className="day-items">
                   {dayEvents.map((event) => (
                     <span className="calendar-entry event-entry" key={`event-${event.id}`} title={event.name}>
                       {event.name}
@@ -1273,8 +1395,19 @@ function CalendarScreen({
                       </span>
                     )
                   })}
-                </div>
-              </div>
+                  {dayReminders.slice(0, 2).map((reminder) => (
+                    <span
+                      className="calendar-entry reminder-entry"
+                      key={`reminder-${reminder.id}`}
+                      title={reminder.task_id
+                        ? `Recordatorio: ${tasks.find((task) => task.id === reminder.task_id)?.name ?? 'Tarea'}`
+                        : `Recordatorio: ${milestoneById.get(reminder.milestone_id ?? '')?.name ?? 'Hito'}`}
+                    >
+                      Recordatorio
+                    </span>
+                  ))}
+                </span>
+              </button>
             )
           })}
         </div>
@@ -1282,9 +1415,383 @@ function CalendarScreen({
           <span><i className="legend-dot event-dot" />Eventos</span>
           <span><i className="legend-dot milestone-dot" />Hitos</span>
           <span><i className="legend-dot task-dot" />Tareas por materia</span>
+          <span><i className="legend-dot reminder-dot" />Recordatorios</span>
         </div>
       </section>
+      <AnimatePresence>
+        {selectedDate && (
+          <DayPanel
+            date={selectedDate}
+            events={events}
+            milestones={milestones}
+            tasks={tasks}
+            reminders={reminders}
+            reminderTableReady={reminderTableReady}
+            busy={busy}
+            onClose={closeDayPanel}
+            onCreateTask={onCreateTask}
+            onUpdateTask={onUpdateTask}
+            onToggleTask={onToggleTask}
+            onDeleteTask={onDeleteTask}
+            onCreateEvent={onCreateEvent}
+            onUpdateEvent={onUpdateEvent}
+            onDeleteEvent={onDeleteEvent}
+            onCreateReminder={onCreateReminder}
+            onUpdateReminder={onUpdateReminder}
+            onToggleReminder={onToggleReminder}
+            onDeleteReminder={onDeleteReminder}
+          />
+        )}
+      </AnimatePresence>
     </div>
+  )
+}
+
+function DayPanel({
+  date,
+  tasks,
+  events,
+  milestones,
+  reminders,
+  reminderTableReady,
+  busy,
+  onClose,
+  onCreateTask,
+  onUpdateTask,
+  onToggleTask,
+  onDeleteTask,
+  onCreateEvent,
+  onUpdateEvent,
+  onDeleteEvent,
+  onCreateReminder,
+  onUpdateReminder,
+  onToggleReminder,
+  onDeleteReminder,
+}: {
+  date: string
+  tasks: TaskRow[]
+  events: EventRow[]
+  milestones: MilestoneRow[]
+  reminders: ReminderRow[]
+  reminderTableReady: boolean | null
+  busy: boolean
+  onClose: () => void
+  onCreateTask: (form: DayTaskForm) => Promise<boolean>
+  onUpdateTask: (taskId: string, form: DayTaskForm) => Promise<boolean>
+  onToggleTask: (task: TaskRow) => void
+  onDeleteTask: (task: TaskRow) => void
+  onCreateEvent: (form: DayEventForm & { parent_event_id: null }) => Promise<boolean>
+  onUpdateEvent: (eventId: string, form: DayEventForm) => Promise<boolean>
+  onDeleteEvent: (event: EventRow) => void
+  onCreateReminder: (form: DayReminderForm) => Promise<boolean>
+  onUpdateReminder: (reminderId: string, form: DayReminderForm) => Promise<boolean>
+  onToggleReminder: (reminder: ReminderRow) => void
+  onDeleteReminder: (reminder: ReminderRow) => void
+}) {
+  const [formKind, setFormKind] = useState<'task' | 'event' | 'reminder' | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const [startsAt, setStartsAt] = useState(`${date}T09:00`)
+  const [endsAt, setEndsAt] = useState(`${date}T10:00`)
+  const [targetKind, setTargetKind] = useState<'task' | 'milestone'>('task')
+  const [targetId, setTargetId] = useState('')
+  const availableTasks = tasks.filter((task) => task.status !== 'cancelled' && task.status !== 'completed')
+  const dateLabel = formatDate(new Date(`${date}T18:00:00.000Z`))
+  const eventById = new Map(events.map((event) => [event.id, event]))
+  const taskById = new Map(tasks.map((task) => [task.id, task]))
+  const milestoneById = new Map(milestones.map((milestone) => [milestone.id, milestone]))
+  const entries: CalendarDayEntry[] = [
+    ...tasks
+      .filter((task) => task.due_at && dateKey(task.due_at) === date && task.status !== 'cancelled')
+      .map((item) => ({ kind: 'task' as const, item, time: toDateTimeInput(item.due_at).slice(11, 16) })),
+    ...events
+      .filter((event) => dateKey(event.starts_at) <= date && dateKey(event.ends_at) >= date)
+      .map((item) => ({
+        kind: 'event' as const,
+        item,
+        time: dateKey(item.starts_at) === date ? toDateTimeInput(item.starts_at).slice(11, 16) : '00:00',
+      })),
+    ...milestones
+      .filter((milestone) => dateKey(milestone.occurs_at) === date)
+      .map((item) => ({ kind: 'milestone' as const, item, time: toDateTimeInput(item.occurs_at).slice(11, 16) })),
+    ...reminders
+      .filter((reminder) => dateKey(reminder.remind_at) === date)
+      .map((item) => ({ kind: 'reminder' as const, item, time: toDateTimeInput(item.remind_at).slice(11, 16) })),
+  ].sort((first, second) => first.time.localeCompare(second.time))
+
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [onClose])
+
+  function startCreate(kind: 'task' | 'event' | 'reminder') {
+    setFormKind(kind)
+    setEditingId(null)
+    setName('')
+    setDescription('')
+    setStartsAt(`${date}T09:00`)
+    setEndsAt(`${date}T10:00`)
+    const firstTask = availableTasks[0]
+    const firstMilestone = milestones[0]
+    setTargetKind(firstTask ? 'task' : 'milestone')
+    setTargetId(firstTask?.id ?? firstMilestone?.id ?? '')
+  }
+
+  function startEdit(entry: CalendarDayEntry) {
+    setFormKind(entry.kind === 'milestone' ? null : entry.kind)
+    setEditingId(entry.item.id)
+    if (entry.kind === 'task') {
+      setName(entry.item.name)
+      setDescription(entry.item.description ?? '')
+      setStartsAt(entry.item.due_at ? toDateTimeInput(entry.item.due_at) : `${date}T09:00`)
+    } else if (entry.kind === 'event') {
+      setName(entry.item.name)
+      setStartsAt(toDateTimeInput(entry.item.starts_at))
+      setEndsAt(toDateTimeInput(entry.item.ends_at))
+    } else if (entry.kind === 'reminder') {
+      setStartsAt(toDateTimeInput(entry.item.remind_at))
+      const nextTargetKind = entry.item.task_id ? 'task' : 'milestone'
+      setTargetKind(nextTargetKind)
+      setTargetId(entry.item.task_id ?? entry.item.milestone_id ?? '')
+    }
+  }
+
+  async function saveEntry(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    let saved = false
+    if (formKind === 'task') {
+      const form: DayTaskForm = {
+        name: name.trim(),
+        description: description.trim() || null,
+        due_at: fromDateTimeInput(startsAt),
+      }
+      saved = editingId ? await onUpdateTask(editingId, form) : await onCreateTask(form)
+    } else if (formKind === 'event') {
+      const form: DayEventForm = {
+        name: name.trim(),
+        starts_at: fromDateTimeInput(startsAt),
+        ends_at: fromDateTimeInput(endsAt),
+      }
+      saved = editingId
+        ? await onUpdateEvent(editingId, form)
+        : await onCreateEvent({ ...form, parent_event_id: null })
+    } else if (formKind === 'reminder') {
+      const form: DayReminderForm = {
+        task_id: targetKind === 'task' ? targetId : null,
+        milestone_id: targetKind === 'milestone' ? targetId : null,
+        remind_at: fromDateTimeInput(startsAt),
+      }
+      saved = editingId
+        ? await onUpdateReminder(editingId, form)
+        : await onCreateReminder(form)
+    }
+    if (saved) {
+      setFormKind(null)
+      setEditingId(null)
+    }
+  }
+
+  return (
+    <motion.div
+      animate={{ opacity: 1 }}
+      className="day-panel-backdrop"
+      exit={{ opacity: 0 }}
+      initial={{ opacity: 0 }}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+      transition={{ duration: 0.18 }}
+    >
+      <motion.section
+        animate={{ x: 0 }}
+        aria-labelledby="day-panel-title"
+        aria-modal="true"
+        className="day-panel"
+        exit={{ x: '100%' }}
+        initial={{ x: '100%' }}
+        role="dialog"
+        transition={{ duration: 0.2, ease: 'easeOut' }}
+      >
+        <header className="day-panel-header">
+          <div>
+            <span className="eyebrow">AGENDA DEL DÍA</span>
+            <h2 id="day-panel-title">{dateLabel}</h2>
+          </div>
+          <button aria-label="Cerrar agenda del día" className="icon-button" onClick={onClose} type="button">
+            ×
+          </button>
+        </header>
+
+        <div className="day-panel-content">
+          <div className="day-panel-actions">
+            <button className="primary-button" disabled={busy} onClick={() => startCreate('task')} type="button">
+              + Tarea
+            </button>
+            <button className="secondary-button" disabled={busy} onClick={() => startCreate('event')} type="button">
+              + Evento
+            </button>
+            <button
+              className="secondary-button"
+              disabled={busy || reminderTableReady !== true || (!availableTasks.length && !milestones.length)}
+              onClick={() => startCreate('reminder')}
+              title={reminderTableReady === false ? 'Aplica primero la migración de recordatorios' : undefined}
+              type="button"
+            >
+              + Recordatorio
+            </button>
+          </div>
+
+          {reminderTableReady === false && (
+            <p className="day-panel-notice" role="status">
+              Para usar recordatorios, aplica la migración <code>20261230224500_day_view_reminders.sql</code>.
+            </p>
+          )}
+          {reminderTableReady === true && !availableTasks.length && !milestones.length && (
+            <p className="day-panel-notice">Agrega una tarea o un hito antes de programar un recordatorio.</p>
+          )}
+
+          {formKind && (
+            <form className="day-entry-form" onSubmit={(event) => void saveEntry(event)}>
+              <div className="panel-heading">
+                <h3>{editingId ? 'Editar' : 'Agregar'} {formKind === 'task' ? 'tarea' : formKind === 'event' ? 'evento' : 'recordatorio'}</h3>
+                <button className="icon-button" onClick={() => setFormKind(null)} type="button" aria-label="Cancelar edición">×</button>
+              </div>
+              {formKind === 'task' && (
+                <>
+                  <label>Nombre<input maxLength={160} onChange={(event) => setName(event.target.value)} required value={name} /></label>
+                  <label>Descripción <span className="optional">opcional</span><textarea onChange={(event) => setDescription(event.target.value)} rows={2} value={description} /></label>
+                  <label>Fecha y hora<input onChange={(event) => setStartsAt(event.target.value)} required type="datetime-local" value={startsAt} /></label>
+                </>
+              )}
+              {formKind === 'event' && (
+                <>
+                  <label>Nombre<input maxLength={160} onChange={(event) => setName(event.target.value)} required value={name} /></label>
+                  <label>Inicio<input onChange={(event) => setStartsAt(event.target.value)} required type="datetime-local" value={startsAt} /></label>
+                  <label>Fin<input onChange={(event) => setEndsAt(event.target.value)} required type="datetime-local" value={endsAt} /></label>
+                </>
+              )}
+              {formKind === 'reminder' && (
+                <>
+                  <label>Para
+                    <select
+                      onChange={(event) => {
+                        const nextKind = event.target.value as 'task' | 'milestone'
+                        setTargetKind(nextKind)
+                        setTargetId(nextKind === 'task' ? availableTasks[0]?.id ?? '' : milestones[0]?.id ?? '')
+                      }}
+                      value={targetKind}
+                    >
+                      <option value="task" disabled={!availableTasks.length}>Tarea</option>
+                      <option value="milestone" disabled={!milestones.length}>Hito</option>
+                    </select>
+                  </label>
+                  <label>{targetKind === 'task' ? 'Tarea' : 'Hito'}
+                    <select onChange={(event) => setTargetId(event.target.value)} required value={targetId}>
+                      <option value="" disabled>Selecciona una opción</option>
+                      {targetKind === 'task'
+                        ? availableTasks.map((task) => <option key={task.id} value={task.id}>{task.name}</option>)
+                        : milestones.map((milestone) => <option key={milestone.id} value={milestone.id}>{milestone.name}</option>)}
+                    </select>
+                  </label>
+                  <label>Fecha y hora<input onChange={(event) => setStartsAt(event.target.value)} required type="datetime-local" value={startsAt} /></label>
+                </>
+              )}
+              <div className="day-form-buttons">
+                <button className="primary-button" disabled={busy || (formKind !== 'reminder' && !name.trim()) || (formKind === 'reminder' && !targetId)} type="submit">
+                  {busy ? 'Guardando…' : 'Guardar'}
+                </button>
+                <button className="secondary-button" onClick={() => setFormKind(null)} type="button">Cancelar</button>
+              </div>
+            </form>
+          )}
+
+          <div className="day-timeline">
+            {Array.from({ length: 24 }, (_, hour) => {
+              const hourLabel = `${String(hour).padStart(2, '0')}:00`
+              const hourEntries = entries.filter((entry) => Number(entry.time.slice(0, 2)) === hour)
+              return (
+                <div className="day-hour" key={hour}>
+                  <span className="day-hour-label">{hourLabel}</span>
+                  <div className="day-hour-lane">
+                    {hourEntries.map((entry) => {
+                      if (entry.kind === 'task') {
+                        const completed = entry.item.status === 'completed'
+                        return (
+                          <article className={`day-entry day-task${completed ? ' is-complete' : ''}`} key={`task-${entry.item.id}`}>
+                            <div className="day-entry-copy">
+                              <span className="day-entry-time">{entry.time}</span>
+                              <strong>{entry.item.name}</strong>
+                              {entry.item.description && <p>{entry.item.description}</p>}
+                            </div>
+                            <div className="day-entry-buttons">
+                              <button disabled={busy} onClick={() => onToggleTask(entry.item)} type="button">{completed ? 'Reabrir' : 'Completar'}</button>
+                              <button disabled={busy} onClick={() => startEdit(entry)} type="button">Editar</button>
+                              <button disabled={busy} onClick={() => onDeleteTask(entry.item)} type="button">Borrar</button>
+                            </div>
+                          </article>
+                        )
+                      }
+                      if (entry.kind === 'event') {
+                        return (
+                          <article className="day-entry day-event" key={`event-${entry.item.id}`}>
+                            <div className="day-entry-copy">
+                              <span className="day-entry-time">{entry.time}</span>
+                              <strong>{entry.item.name}</strong>
+                              <p>{formatDateTime(entry.item.starts_at)} — {formatDateTime(entry.item.ends_at)}</p>
+                            </div>
+                            <div className="day-entry-buttons">
+                              <button disabled={busy} onClick={() => startEdit(entry)} type="button">Editar</button>
+                              <button disabled={busy} onClick={() => onDeleteEvent(entry.item)} type="button">Borrar</button>
+                            </div>
+                          </article>
+                        )
+                      }
+                      if (entry.kind === 'milestone') {
+                        return (
+                          <article className="day-entry day-milestone" key={`milestone-${entry.item.id}`}>
+                            <div className="day-entry-copy">
+                              <span className="day-entry-time">{entry.time}</span>
+                              <strong>{entry.item.name}</strong>
+                              <p>{eventById.get(entry.item.event_id)?.name ?? 'Hito'}</p>
+                            </div>
+                          </article>
+                        )
+                      }
+                      const reminderTarget = entry.item.task_id
+                        ? taskById.get(entry.item.task_id)?.name ?? 'Tarea'
+                        : milestoneById.get(entry.item.milestone_id ?? '')?.name ?? 'Hito'
+                      return (
+                        <article className={`day-entry day-reminder${entry.item.completed_at ? ' is-complete' : ''}`} key={`reminder-${entry.item.id}`}>
+                          <div className="day-entry-copy">
+                            <span className="day-entry-time">{entry.time}</span>
+                            <strong>Recordatorio</strong>
+                            <p>{reminderTarget}</p>
+                          </div>
+                          <div className="day-entry-buttons">
+                            <button disabled={busy} onClick={() => onToggleReminder(entry.item)} type="button">{entry.item.completed_at ? 'Reabrir' : 'Completar'}</button>
+                            <button disabled={busy} onClick={() => startEdit(entry)} type="button">Editar</button>
+                            <button disabled={busy} onClick={() => onDeleteReminder(entry.item)} type="button">Borrar</button>
+                          </div>
+                        </article>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      </motion.section>
+    </motion.div>
   )
 }
 

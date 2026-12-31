@@ -28,3 +28,10 @@ Las políticas RLS limitan cada fila al usuario propietario. Para compilar y val
 ```sh
 npm run build
 ```
+
+## Fase 3
+
+El calendario abre una vista de día al seleccionar una fecha. Incluye tareas, eventos, hitos y
+recordatorios en una línea horaria; tareas, eventos y recordatorios se pueden editar y borrar, y
+las tareas y recordatorios se pueden completar. Antes de usar recordatorios, aplica la migración
+`20261230224500_day_view_reminders.sql` en Supabase.

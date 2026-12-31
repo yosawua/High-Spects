@@ -40,6 +40,16 @@ export type TaskRow = {
   created_at: string
 }
 
+export type ReminderRow = {
+  id: string
+  owner_id: string
+  task_id: string | null
+  milestone_id: string | null
+  remind_at: string
+  completed_at: string | null
+  created_at: string
+}
+
 export type ProfileRow = {
   id: string
   theme_id: 'neon-pixel' | 'gris-aqua'
@@ -103,6 +113,12 @@ export type Database = {
             | 'completed_at'
           >
         >
+      >
+      reminders: Table<
+        ReminderRow,
+        Pick<ReminderRow, 'remind_at'> &
+          Partial<Pick<ReminderRow, 'id' | 'owner_id' | 'task_id' | 'milestone_id' | 'completed_at' | 'created_at'>>,
+        Partial<Pick<ReminderRow, 'task_id' | 'milestone_id' | 'remind_at' | 'completed_at'>>
       >
       profiles: Table<
         ProfileRow,
