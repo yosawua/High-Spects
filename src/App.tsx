@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent, type Dispatch, type FormEvent, type PointerEvent, type SetStateAction } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import {
   AnimatePresence,
   LazyMotion,
@@ -2376,7 +2376,16 @@ function CalendarScreen({
   const [monthKey, setMonthKey] = useState(currentMonthKey)
   const [monthDirection, setMonthDirection] = useState(1)
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
-  const monthSwipeStart = useRef<{ pointerId: number; x: number; y: number } | null>(null)
+  const calendarGestureSurface = useRef<HTMLElement>(null)
+  const calendarTouch = useRef<{
+    identifier: number
+    x: number
+    y: number
+    startedAt: number
+    handled: boolean
+  } | null>(null)
+  const suppressDayClickUntil = useRef(0)
+  const changeMonthAction = useRef<(amount: number) => void>(() => {})
   const [year, month] = monthKey.split('-').map(Number)
   const firstDay = new Date(Date.UTC(year, month - 1, 1))
   firstDay.setUTCDate(firstDay.getUTCDate() - ((firstDay.getUTCDay() + 6) % 7))
@@ -2395,12 +2404,99 @@ function CalendarScreen({
     year: 'numeric',
   }).format(new Date(Date.UTC(year, month - 1, 1)))
 
+  useEffect(() => {
+    const surface = calendarGestureSurface.current
+    if (!surface) return
+
+    function onTouchStart(event: TouchEvent) {
+      const target = event.target
+      if (event.touches.length !== 1 || !(target instanceof Element) || !target.closest('.calendar-grid')) {
+        calendarTouch.current = null
+        return
+      }
+      suppressDayClickUntil.current = 0
+      const touch = event.changedTouches[0]
+      calendarTouch.current = {
+        identifier: touch.identifier,
+        x: touch.clientX,
+        y: touch.clientY,
+        startedAt: performance.now(),
+        handled: false,
+      }
+    }
+
+    function onTouchMove(event: TouchEvent) {
+      const gesture = calendarTouch.current
+      if (!gesture) return
+      if (gesture.handled) {
+        if (event.cancelable) event.preventDefault()
+        return
+      }
+      const touch = Array.from(event.touches).find((item) => item.identifier === gesture.identifier)
+      if (!touch) return
+      const deltaX = touch.clientX - gesture.x
+      const deltaY = touch.clientY - gesture.y
+      if (Math.abs(deltaX) > 12 || Math.abs(deltaY) > 12) {
+        suppressDayClickUntil.current = Date.now() + 500
+      }
+      if (
+        Math.abs(deltaY) < 48 ||
+        Math.abs(deltaY) < Math.abs(deltaX) * 1.25 ||
+        performance.now() - gesture.startedAt > 350
+      ) return
+
+      gesture.handled = true
+      suppressDayClickUntil.current = Date.now() + 500
+      if (event.cancelable) event.preventDefault()
+      changeMonthAction.current(deltaY < 0 ? 1 : -1)
+    }
+
+    function onTouchEnd(event: TouchEvent) {
+      const gesture = calendarTouch.current
+      if (gesture && !gesture.handled) {
+        const touch = Array.from(event.changedTouches).find((item) => item.identifier === gesture.identifier)
+        if (touch) {
+          const deltaX = touch.clientX - gesture.x
+          const deltaY = touch.clientY - gesture.y
+          const quickEnough = performance.now() - gesture.startedAt <= 350
+          if (
+            quickEnough &&
+            Math.abs(deltaY) >= 48 &&
+            Math.abs(deltaY) >= Math.abs(deltaX) * 1.25
+          ) {
+            suppressDayClickUntil.current = Date.now() + 500
+            if (event.cancelable) event.preventDefault()
+            changeMonthAction.current(deltaY < 0 ? 1 : -1)
+          }
+        }
+      }
+      calendarTouch.current = null
+    }
+
+    function onTouchCancel() {
+      calendarTouch.current = null
+    }
+
+    surface.addEventListener('touchstart', onTouchStart, { passive: true })
+    surface.addEventListener('touchmove', onTouchMove, { passive: false })
+    surface.addEventListener('touchend', onTouchEnd, { passive: false })
+    surface.addEventListener('touchcancel', onTouchCancel, { passive: true })
+    return () => {
+      surface.removeEventListener('touchstart', onTouchStart)
+      surface.removeEventListener('touchmove', onTouchMove)
+      surface.removeEventListener('touchend', onTouchEnd)
+      surface.removeEventListener('touchcancel', onTouchCancel)
+      calendarTouch.current = null
+    }
+  }, [])
+
   function changeMonth(amount: number) {
     const next = new Date(Date.UTC(year, month - 1 + amount, 1))
     setMonthDirection(amount)
     setSelectedDate(null)
     setMonthKey(`${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}`)
   }
+  changeMonthAction.current = changeMonth
 
   function goToToday() {
     const todayMonthKey = currentMonthKey()
@@ -2409,30 +2505,9 @@ function CalendarScreen({
     setMonthKey(todayMonthKey)
   }
 
-  function startMonthSwipe(event: PointerEvent<HTMLDivElement>) {
-    if (event.pointerType === 'mouse') return
-    event.preventDefault()
-    event.currentTarget.setPointerCapture(event.pointerId)
-    monthSwipeStart.current = {
-      pointerId: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-    }
-  }
-
-  function finishMonthSwipe(event: PointerEvent<HTMLDivElement>) {
-    const start = monthSwipeStart.current
-    monthSwipeStart.current = null
-    if (!start || start.pointerId !== event.pointerId) return
-    const deltaX = event.clientX - start.x
-    const deltaY = event.clientY - start.y
-    if (Math.abs(deltaY) < 48 || Math.abs(deltaY) < Math.abs(deltaX) * 1.25) return
-    changeMonth(deltaY < 0 ? 1 : -1)
-  }
-
   return (
     <div className="page-content">
-      <section className="panel calendar-panel">
+      <section className="panel calendar-panel" ref={calendarGestureSurface}>
         <AnimatePresence initial={false} mode="wait">
           <motion.div
             animate={{ opacity: 1, y: 0 }}
@@ -2443,18 +2518,10 @@ function CalendarScreen({
             transition={{ duration: 0.24, ease: 'easeInOut' }}
           >
             <div className="calendar-toolbar">
-              <div
-                aria-label="Desliza hacia arriba para el mes siguiente y hacia abajo para el anterior"
-                className="calendar-month-swipe"
-                onPointerCancel={() => { monthSwipeStart.current = null }}
-                onPointerDown={startMonthSwipe}
-                onPointerUp={finishMonthSwipe}
-                role="group"
-                title="Desliza aquí: arriba, mes siguiente; abajo, mes anterior"
-              >
+              <div>
                 <span className="eyebrow">VISTA MENSUAL</span>
                 <h2 className="month-title">{monthTitle}</h2>
-                <span className="calendar-swipe-hint">Desliza aquí ↑ / ↓</span>
+                <span className="calendar-swipe-hint">Desliza en la cuadrícula ↑ / ↓</span>
               </div>
               <div className="calendar-controls">
                 <button className="secondary-button" onClick={onShowEvents} type="button">Ver eventos</button>
@@ -2463,7 +2530,7 @@ function CalendarScreen({
                 <button className="secondary-button" onClick={() => changeMonth(1)} type="button">Siguiente</button>
               </div>
             </div>
-            <div className="calendar-grid">
+            <div aria-label="Cuadrícula del calendario" className="calendar-grid" role="group">
               {['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((day) => (
                 <div className="calendar-weekday" key={day}>{day}</div>
               ))}
@@ -2481,7 +2548,14 @@ function CalendarScreen({
                     aria-pressed={selectedDate === key}
                     className={`calendar-day${key.startsWith(monthKey) ? '' : ' outside-month'}${key === currentDateKey() ? ' is-today' : ''}`}
                     key={key}
-                    onClick={() => setSelectedDate(key)}
+                    onClick={(event) => {
+                      if (Date.now() < suppressDayClickUntil.current) {
+                        event.preventDefault()
+                        suppressDayClickUntil.current = 0
+                        return
+                      }
+                      setSelectedDate(key)
+                    }}
                     type="button"
                   >
                     <span className="day-number">{day.getUTCDate()}</span>
