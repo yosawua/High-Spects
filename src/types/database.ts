@@ -1,0 +1,106 @@
+export type TaskStatus = 'pending' | 'in_progress' | 'completed' | 'cancelled'
+
+export type SubjectRow = {
+  id: string
+  owner_id: string
+  name: string
+  color: string
+  created_at: string
+}
+
+export type EventRow = {
+  id: string
+  owner_id: string
+  name: string
+  starts_at: string
+  ends_at: string
+  parent_event_id: string | null
+  created_at: string
+}
+
+export type MilestoneRow = {
+  id: string
+  owner_id: string
+  event_id: string
+  name: string
+  occurs_at: string
+  created_at: string
+}
+
+export type TaskRow = {
+  id: string
+  owner_id: string
+  name: string
+  description: string | null
+  due_at: string | null
+  subject_id: string | null
+  event_id: string | null
+  status: TaskStatus
+  completed_at: string | null
+  created_at: string
+}
+
+type Table<Row, Insert, Update> = {
+  Row: Row
+  Insert: Insert
+  Update: Update
+  Relationships: []
+}
+
+export type Database = {
+  public: {
+    Tables: {
+      subjects: Table<
+        SubjectRow,
+        Pick<SubjectRow, 'name' | 'color'> & Partial<Pick<SubjectRow, 'id' | 'owner_id' | 'created_at'>>,
+        Partial<Pick<SubjectRow, 'name' | 'color'>>
+      >
+      events: Table<
+        EventRow,
+        Pick<EventRow, 'name' | 'starts_at' | 'ends_at'> &
+          Partial<Pick<EventRow, 'id' | 'owner_id' | 'parent_event_id' | 'created_at'>>,
+        Partial<Pick<EventRow, 'name' | 'starts_at' | 'ends_at' | 'parent_event_id'>>
+      >
+      milestones: Table<
+        MilestoneRow,
+        Pick<MilestoneRow, 'event_id' | 'name' | 'occurs_at'> &
+          Partial<Pick<MilestoneRow, 'id' | 'owner_id' | 'created_at'>>,
+        Partial<Pick<MilestoneRow, 'event_id' | 'name' | 'occurs_at'>>
+      >
+      tasks: Table<
+        TaskRow,
+        Pick<TaskRow, 'name'> &
+          Partial<
+            Pick<
+              TaskRow,
+              | 'id'
+              | 'owner_id'
+              | 'description'
+              | 'due_at'
+              | 'subject_id'
+              | 'event_id'
+              | 'status'
+              | 'completed_at'
+              | 'created_at'
+            >
+          >,
+        Partial<
+          Pick<
+            TaskRow,
+            | 'name'
+            | 'description'
+            | 'due_at'
+            | 'subject_id'
+            | 'event_id'
+            | 'status'
+            | 'completed_at'
+          >
+        >
+      >
+    }
+    Views: Record<string, never>
+    Functions: Record<string, never>
+    Enums: Record<string, never>
+    CompositeTypes: Record<string, never>
+  }
+}
