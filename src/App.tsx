@@ -1,10 +1,24 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { APP_TIME_ZONE, currentDateKey, currentMonthKey, dateKey, formatDate, formatDateTime, fromDateTimeInput } from './lib/dates'
-import { createSupabaseClient } from './lib/supabase'
+import { clearNetworkFailure, createSupabaseClient, takeNetworkFailure } from './lib/supabase'
 import type { EventRow, MilestoneRow, SubjectRow, TaskRow } from './types/database'
 
 type Screen = 'today' | 'calendar' | 'tasks' | 'events' | 'subjects'
+
+function describeSupabaseFailure(cause: unknown, fallback: string) {
+  const request = takeNetworkFailure()
+  if (request) {
+    return {
+      message: `Error de red con Supabase: ${request.method} ${request.url} — ${request.error}.`,
+      retryable: true,
+    }
+  }
+  return {
+    message: cause instanceof Error ? cause.message : fallback,
+    retryable: false,
+  }
+}
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim()
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
@@ -62,6 +76,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [retryAction, setRetryAction] = useState<(() => void) | null>(null)
 
   useEffect(() => {
     let mounted = true
@@ -90,6 +105,8 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
   const refreshData = useCallback(async () => {
     setLoading(true)
     setError('')
+    setRetryAction(null)
+    clearNetworkFailure()
     try {
       const [subjectResult, eventResult, milestoneResult, taskResult] = await Promise.all([
         supabase.from('subjects').select('*').order('name'),
@@ -106,7 +123,9 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
       setMilestones(milestoneResult.data ?? [])
       setTasks(taskResult.data ?? [])
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'No se pudieron cargar tus datos.')
+      const failure = describeSupabaseFailure(cause, 'No se pudieron cargar tus datos.')
+      setError(failure.message)
+      if (failure.retryable) setRetryAction(() => refreshData)
     } finally {
       setLoading(false)
     }
@@ -125,13 +144,23 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
 
   async function runMutation(operation: PromiseLike<{ error: { message: string } | null }>) {
     setError('')
+    setRetryAction(null)
     setBusy(true)
+    clearNetworkFailure()
     try {
       const { error: mutationError } = await operation
       if (mutationError) throw new Error(mutationError.message)
       await refreshData()
+      return true
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'No se pudo guardar el cambio.')
+      const failure = describeSupabaseFailure(cause, 'No se pudo guardar el cambio.')
+      setError(failure.message)
+      if (failure.retryable) {
+        setRetryAction(() => () => {
+          void runMutation(operation)
+        })
+      }
+      return false
     } finally {
       setBusy(false)
     }
@@ -159,6 +188,8 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
         busy={busy}
         setBusy={setBusy}
         setError={setError}
+        retryAction={retryAction}
+        setRetryAction={setRetryAction}
       />
     )
   }
@@ -205,7 +236,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
           </div>
         </header>
 
-        {error && <div className="alert" role="alert">{error}</div>}
+        {error && <ErrorNotice message={error} onRetry={retryAction} />}
         {loading && <div className="loading-line">Sincronizando con Supabase…</div>}
 
         {screen === 'today' && (
@@ -313,31 +344,47 @@ function Login({
   busy,
   setBusy,
   setError,
+  retryAction,
+  setRetryAction,
 }: {
   supabase: ReturnType<typeof createSupabaseClient>
   error: string
   busy: boolean
   setBusy: (value: boolean) => void
   setError: (value: string) => void
+  retryAction: (() => void) | null
+  setRetryAction: Dispatch<SetStateAction<(() => void) | null>>
 }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
 
-  async function signIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  async function submitCredentials() {
     setBusy(true)
     setError('')
+    setRetryAction(null)
+    clearNetworkFailure()
     try {
       const { error: signInError } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
       })
-      if (signInError) setError(signInError.message)
+      if (signInError) {
+        const failure = describeSupabaseFailure(signInError, 'No se pudo iniciar sesión.')
+        setError(failure.message)
+        if (failure.retryable) setRetryAction(() => submitCredentials)
+      }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'No se pudo iniciar sesión.')
+      const failure = describeSupabaseFailure(cause, 'No se pudo iniciar sesión.')
+      setError(failure.message)
+      if (failure.retryable) setRetryAction(() => submitCredentials)
     } finally {
       setBusy(false)
     }
+  }
+
+  function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void submitCredentials()
   }
 
   return (
@@ -368,7 +415,7 @@ function Login({
               value={password}
             />
           </label>
-          {error && <div className="alert" role="alert">{error}</div>}
+          {error && <ErrorNotice message={error} onRetry={retryAction} />}
           <button className="primary-button" disabled={busy} type="submit">
             {busy ? 'Entrando…' : 'Iniciar sesión'}
           </button>
@@ -384,6 +431,25 @@ function Brand() {
     <div className="brand">
       <span className="brand-mark">H</span>
       <span>high<span className="brand-accent">spects</span></span>
+    </div>
+  )
+}
+
+function ErrorNotice({
+  message,
+  onRetry,
+}: {
+  message: string
+  onRetry: (() => void) | null
+}) {
+  return (
+    <div className="alert" role="alert">
+      <span>{message}</span>
+      {onRetry && (
+        <button className="retry-button" onClick={onRetry} type="button">
+          Reintentar
+        </button>
+      )}
     </div>
   )
 }
@@ -522,7 +588,7 @@ function TasksScreen({
     due_at: string | null
     subject_id: string | null
     event_id: string | null
-  }) => Promise<void>
+  }) => Promise<boolean>
   onToggle: (task: TaskRow) => void
   onDelete: (task: TaskRow) => void
 }) {
@@ -534,18 +600,20 @@ function TasksScreen({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    await onCreate({
+    const created = await onCreate({
       name: name.trim(),
       description: description.trim() || null,
       due_at: dueAt ? fromDateTimeInput(dueAt) : null,
       subject_id: subjectId || null,
       event_id: eventId || null,
     })
-    setName('')
-    setDescription('')
-    setDueAt('')
-    setSubjectId('')
-    setEventId('')
+    if (created) {
+      setName('')
+      setDescription('')
+      setDueAt('')
+      setSubjectId('')
+      setEventId('')
+    }
   }
 
   const activeTasks = tasks.filter((task) => task.status !== 'cancelled').sort(compareTaskPriority)
@@ -628,8 +696,8 @@ function EventsScreen({
     starts_at: string
     ends_at: string
     parent_event_id: string | null
-  }) => Promise<void>
-  onCreateMilestone: (form: { event_id: string; name: string; occurs_at: string }) => Promise<void>
+  }) => Promise<boolean>
+  onCreateMilestone: (form: { event_id: string; name: string; occurs_at: string }) => Promise<boolean>
   onDeleteEvent: (event: EventRow) => void
 }) {
   const [name, setName] = useState('')
@@ -639,16 +707,18 @@ function EventsScreen({
 
   async function submitEvent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    await onCreateEvent({
+    const created = await onCreateEvent({
       name: name.trim(),
       starts_at: fromDateTimeInput(startsAt),
       ends_at: fromDateTimeInput(endsAt),
       parent_event_id: parentId || null,
     })
-    setName('')
-    setStartsAt('')
-    setEndsAt('')
-    setParentId('')
+    if (created) {
+      setName('')
+      setStartsAt('')
+      setEndsAt('')
+      setParentId('')
+    }
   }
 
   return (
@@ -719,7 +789,7 @@ function EventCard({
   events: EventRow[]
   milestones: MilestoneRow[]
   busy: boolean
-  onCreateMilestone: (form: { event_id: string; name: string; occurs_at: string }) => Promise<void>
+  onCreateMilestone: (form: { event_id: string; name: string; occurs_at: string }) => Promise<boolean>
   onDelete: () => void
 }) {
   const [milestoneName, setMilestoneName] = useState('')
@@ -727,13 +797,15 @@ function EventCard({
 
   async function submitMilestone(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault()
-    await onCreateMilestone({
+    const created = await onCreateMilestone({
       event_id: event.id,
       name: milestoneName.trim(),
       occurs_at: fromDateTimeInput(occursAt),
     })
-    setMilestoneName('')
-    setOccursAt('')
+    if (created) {
+      setMilestoneName('')
+      setOccursAt('')
+    }
   }
 
   const parent = event.parent_event_id ? events.find((item) => item.id === event.parent_event_id) : undefined
@@ -789,7 +861,7 @@ function SubjectsScreen({
 }: {
   subjects: SubjectRow[]
   busy: boolean
-  onCreate: (form: { name: string; color: string }) => Promise<void>
+  onCreate: (form: { name: string; color: string }) => Promise<boolean>
   onDelete: (subject: SubjectRow) => void
 }) {
   const [name, setName] = useState('')
@@ -797,8 +869,7 @@ function SubjectsScreen({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    await onCreate({ name: name.trim(), color })
-    setName('')
+    if (await onCreate({ name: name.trim(), color })) setName('')
   }
 
   return (
