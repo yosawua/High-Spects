@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type Dispatch, type FormEvent, type SetStateAction } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState, type ChangeEvent, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import {
   AnimatePresence,
   LazyMotion,
@@ -10,7 +10,7 @@ import {
 import type { Session } from '@supabase/supabase-js'
 import { APP_TIME_ZONE, currentDateKey, currentMonthKey, dateKey, formatDate, formatDateTime, fromDateTimeInput, toDateTimeInput } from './lib/dates'
 import { clearNetworkFailure, createSupabaseClient, takeNetworkFailure } from './lib/supabase'
-import { applyTheme, getStoredTheme, isThemeId, themes, type ThemeId } from './themes'
+import { applyTheme, getStoredTheme, type ThemeId } from './themes'
 import type {
   EventRow,
   MilestoneRow,
@@ -23,6 +23,8 @@ import type {
   TaskRow,
 } from './types/database'
 
+const ProfileSettings = lazy(() => import('./components/ProfileSettings'))
+
 type Screen = 'today' | 'calendar' | 'events' | 'subjects' | 'studyDetail'
 type StudyContext = { kind: 'subject'; subjectId: string } | { kind: 'general' }
 type ProjectForm = Pick<ProjectRow, 'name' | 'description' | 'due_at' | 'status'>
@@ -32,7 +34,9 @@ type StudyFileUpload = Pick<
   'subject_id' | 'task_id' | 'display_name' | 'object_path' | 'content_type' | 'size_bytes'
 >
 const STUDY_FILES_BUCKET = 'study-files'
+const PROFILE_AVATARS_BUCKET = 'profile-avatars'
 const MAX_STUDY_FILE_SIZE = 10 * 1024 * 1024
+const ANIMATIONS_STORAGE_KEY = 'high-spects-animations'
 const ALLOWED_STUDY_FILE_TYPES = new Set([
   'application/pdf',
   'image/jpeg',
@@ -40,6 +44,26 @@ const ALLOWED_STUDY_FILE_TYPES = new Set([
   'image/webp',
   'image/gif',
 ])
+
+function getStoredAnimationsPreference() {
+  let enabled = true
+  try {
+    enabled = localStorage.getItem(ANIMATIONS_STORAGE_KEY) !== 'false'
+  } catch {
+    enabled = true
+  }
+  document.documentElement.dataset.animations = enabled ? 'on' : 'off'
+  return enabled
+}
+
+function applyAnimationsPreference(enabled: boolean) {
+  document.documentElement.dataset.animations = enabled ? 'on' : 'off'
+  try {
+    localStorage.setItem(ANIMATIONS_STORAGE_KEY, String(enabled))
+  } catch {
+    return
+  }
+}
 
 function describeSupabaseFailure(cause: unknown, fallback: string) {
   const request = takeNetworkFailure()
@@ -146,6 +170,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
   const [screen, setScreen] = useState<Screen>('today')
   const [studyContext, setStudyContext] = useState<StudyContext | null>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(getStoredSidebarCollapsed)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [subjects, setSubjects] = useState<SubjectRow[]>([])
   const [events, setEvents] = useState<EventRow[]>([])
   const [milestones, setMilestones] = useState<MilestoneRow[]>([])
@@ -159,6 +184,12 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
   const [studyDataReady, setStudyDataReady] = useState<boolean | null>(null)
   const [theme, setTheme] = useState<ThemeId>(getStoredTheme)
   const [themeSaving, setThemeSaving] = useState(false)
+  const [profileDisplayName, setProfileDisplayName] = useState('')
+  const [profileAvatarPath, setProfileAvatarPath] = useState<string | null>(null)
+  const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null)
+  const [profileSettingsReady, setProfileSettingsReady] = useState<boolean | null>(null)
+  const [profileSettingsError, setProfileSettingsError] = useState('')
+  const [animationsEnabled, setAnimationsEnabled] = useState(getStoredAnimationsPreference)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -297,6 +328,12 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
       setProjectPhasesReady(null)
       setStudyFiles([])
       setStudyDataReady(null)
+      setSettingsOpen(false)
+      setProfileDisplayName('')
+      setProfileAvatarPath(null)
+      setProfileAvatarUrl(null)
+      setProfileSettingsReady(null)
+      setProfileSettingsError('')
       return
     }
     void refreshData()
@@ -329,10 +366,37 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
           setTheme(selectedTheme)
           applyTheme(selectedTheme)
         }
+
+        const { data: settingsData, error: settingsError } = await supabase
+          .from('profiles')
+          .select('display_name, avatar_path, animations_enabled')
+          .eq('id', userId)
+          .maybeSingle()
+        if (settingsError) throw new Error(settingsError.message)
+        if (!settingsData) throw new Error('No se encontró el perfil del usuario.')
+        const selectedAnimations = settingsData.animations_enabled
+        if (active) {
+          setProfileDisplayName(settingsData.display_name ?? '')
+          setProfileAvatarPath(settingsData.avatar_path)
+          setProfileAvatarUrl(null)
+          setAnimationsEnabled(selectedAnimations)
+          applyAnimationsPreference(selectedAnimations)
+          setProfileSettingsReady(true)
+          setProfileSettingsError('')
+        }
+        if (settingsData.avatar_path) {
+          const { data: avatarData, error: avatarError } = await supabase.storage
+            .from(PROFILE_AVATARS_BUCKET)
+            .createSignedUrl(settingsData.avatar_path, 86400)
+          if (avatarError) throw new Error(avatarError.message)
+          if (active) setProfileAvatarUrl(avatarData.signedUrl)
+        }
       } catch (cause) {
         if (!active) return
-        const failure = describeSupabaseFailure(cause, 'No se pudo cargar tu preferencia de tema.')
-        setError(failure.message)
+        const failure = describeSupabaseFailure(cause, 'No se pudieron cargar tus preferencias de perfil.')
+        setProfileSettingsReady(false)
+        setProfileSettingsError(failure.message)
+        setError(`No se pudieron cargar tus ajustes: ${failure.message}`)
         if (failure.retryable) setRetryAction(() => () => void syncTheme())
       }
     }
@@ -358,12 +422,108 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
         updated_at: new Date().toISOString(),
       })
       if (updateError) throw new Error(updateError.message)
+      setProfileSettingsError('')
     } catch (cause) {
       const failure = describeSupabaseFailure(cause, 'No se pudo guardar tu tema.')
+      setProfileSettingsError(failure.message)
       setError(failure.message)
       if (failure.retryable) setRetryAction(() => () => void updateTheme(nextTheme))
     } finally {
       setThemeSaving(false)
+    }
+  }
+
+  async function saveProfileSettings(nextName: string | null, nextAnimations: boolean) {
+    if (!session) return 'No hay una sesión activa.'
+    setError('')
+    setProfileSettingsError('')
+    setRetryAction(null)
+    clearNetworkFailure()
+    try {
+      const { error: updateError } = await supabase.from('profiles').upsert({
+        id: session.user.id,
+        theme_id: theme,
+        display_name: nextName,
+        animations_enabled: nextAnimations,
+        updated_at: new Date().toISOString(),
+      })
+      if (updateError) throw new Error(updateError.message)
+      setProfileDisplayName(nextName ?? '')
+      setAnimationsEnabled(nextAnimations)
+      applyAnimationsPreference(nextAnimations)
+      setProfileSettingsReady(true)
+      return null
+    } catch (cause) {
+      const failure = describeSupabaseFailure(cause, 'No se pudieron guardar tus ajustes.')
+      setProfileSettingsError(failure.message)
+      setError(failure.message)
+      if (failure.retryable) {
+        setRetryAction(() => () => void saveProfileSettings(nextName, nextAnimations))
+      }
+      return failure.message
+    }
+  }
+
+  async function saveProfileAvatar(image: Blob) {
+    if (!session) return 'No hay una sesión activa.'
+    const ownerId = session.user.id
+    const objectPath = `${ownerId}/${crypto.randomUUID()}.jpg`
+    const oldPath = profileAvatarPath
+    setError('')
+    setProfileSettingsError('')
+    setRetryAction(null)
+    clearNetworkFailure()
+
+    async function cleanupUploadedAvatar(message: string) {
+      const { error: cleanupError } = await supabase.storage
+        .from(PROFILE_AVATARS_BUCKET)
+        .remove([objectPath])
+      return cleanupError
+        ? `${message} No se pudo limpiar la nueva foto: ${cleanupError.message}`
+        : message
+    }
+
+    try {
+      const { error: uploadError } = await supabase.storage
+        .from(PROFILE_AVATARS_BUCKET)
+        .upload(objectPath, image, { contentType: 'image/jpeg', upsert: false })
+      if (uploadError) throw new Error(uploadError.message)
+
+      const { data: signedData, error: signedError } = await supabase.storage
+        .from(PROFILE_AVATARS_BUCKET)
+        .createSignedUrl(objectPath, 86400)
+      if (signedError) throw new Error(await cleanupUploadedAvatar(signedError.message))
+
+      const { error: profileError } = await supabase.from('profiles').upsert({
+        id: ownerId,
+        theme_id: theme,
+        avatar_path: objectPath,
+        updated_at: new Date().toISOString(),
+      })
+      if (profileError) throw new Error(await cleanupUploadedAvatar(profileError.message))
+
+      setProfileAvatarPath(objectPath)
+      setProfileAvatarUrl(signedData.signedUrl)
+      setProfileSettingsReady(true)
+      if (oldPath) {
+        const { error: oldFileError } = await supabase.storage
+          .from(PROFILE_AVATARS_BUCKET)
+          .remove([oldPath])
+        if (oldFileError) {
+          const warning = `La foto se actualizó, pero no se pudo borrar la anterior: ${oldFileError.message}`
+          setProfileSettingsError(warning)
+          setError(warning)
+        }
+      }
+      return null
+    } catch (cause) {
+      const failure = describeSupabaseFailure(cause, 'No se pudo guardar la foto de perfil.')
+      setProfileSettingsError(failure.message)
+      setError(failure.message)
+      if (failure.retryable) {
+        setRetryAction(() => () => void saveProfileAvatar(image))
+      }
+      return failure.message
     }
   }
 
@@ -475,7 +635,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
 
   return (
     <LazyMotion features={domAnimation}>
-    <MotionConfig reducedMotion="user">
+    <MotionConfig reducedMotion={animationsEnabled ? 'user' : 'always'}>
     <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
       <motion.aside
         className={`sidebar${sidebarCollapsed ? ' is-collapsed' : ''}`}
@@ -497,7 +657,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
         <span className="nav-caption">ESPACIO PERSONAL</span>
         <Navigation active={screen} collapsed={sidebarCollapsed} onNavigate={navigateTo} />
         <div className="sidebar-bottom">
-          <span className="user-chip">{session.user.email}</span>
+          <span className="user-chip">{profileDisplayName || session.user.email}</span>
           <motion.button
             className="text-button"
             onClick={() => void signOut()}
@@ -517,32 +677,21 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             <h1>{screenTitles[screen]}</h1>
           </div>
           <div className="topbar-meta">
-            <label className="theme-picker">
-              <span>Tema</span>
-              <select
-                aria-label="Tema visual"
-                disabled={themeSaving}
-                onChange={(event) => {
-                  if (isThemeId(event.currentTarget.value)) void updateTheme(event.currentTarget.value)
-                }}
-                value={theme}
-              >
-                {themes.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-              <span className="theme-preview" data-theme={theme} aria-hidden="true">
-                {themes.find((item) => item.id === theme)?.preview.map((swatch) => (
-                  <i className={`theme-swatch theme-swatch-${swatch}`} key={swatch} />
-                ))}
-              </span>
-            </label>
             <span className="timezone-label">{APP_TIME_ZONE}</span>
-            <span className="avatar" aria-label={session.user.email ?? 'Usuario'}>
-              {(session.user.email?.[0] ?? 'U').toUpperCase()}
-            </span>
+            <button
+              aria-haspopup="dialog"
+              aria-label="Abrir ajustes del perfil"
+              className="avatar"
+              onClick={() => setSettingsOpen(true)}
+              title={profileDisplayName || session.user.email || 'Ajustes'}
+              type="button"
+            >
+              {profileAvatarUrl ? (
+                <img alt="" className="avatar-image" src={profileAvatarUrl} />
+              ) : (
+                (profileDisplayName.trim()[0] ?? session.user.email?.[0] ?? 'U').toUpperCase()
+              )}
+            </button>
           </div>
         </header>
 
@@ -812,6 +961,28 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
         </button>
       </nav>
     </div>
+    {settingsOpen && (
+      <Suspense fallback={<div className="settings-loading" role="status">Abriendo ajustes…</div>}>
+        <ProfileSettings
+          email={session.user.email ?? ''}
+          displayName={profileDisplayName}
+          avatarUrl={profileAvatarUrl}
+          theme={theme}
+          themeSaving={themeSaving}
+          animationsEnabled={animationsEnabled}
+          settingsReady={profileSettingsReady === true}
+          settingsError={profileSettingsError}
+          onClose={() => setSettingsOpen(false)}
+          onThemeChange={(nextTheme) => void updateTheme(nextTheme)}
+          onSaveProfile={saveProfileSettings}
+          onSaveAvatar={saveProfileAvatar}
+          onSignOut={() => {
+            setSettingsOpen(false)
+            void signOut()
+          }}
+        />
+      </Suspense>
+    )}
     </MotionConfig>
     </LazyMotion>
   )

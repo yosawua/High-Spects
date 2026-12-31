@@ -76,3 +76,18 @@ los datos existentes: aplica después
 (contenido completo del archivo) o con `supabase db push` desde el proyecto
 correctamente vinculado. La tabla nueva tiene RLS por usuario y se elimina en
 cascada solo cuando se elimina su proyecto.
+
+## Fase 5: perfil y ajustes
+
+Al pulsar el avatar se abren los ajustes para el nombre, la foto, el tema, las
+animaciones y el cierre de sesión. La foto se puede reubicar y ampliar en un
+recorte cuadrado; se exporta a JPEG de 512 × 512 antes de subirla. La imagen
+original debe ser JPG, PNG o WebP y no superar 10 MiB.
+
+Aplica después `supabase/migrations/20261230234200_profile_settings.sql` desde
+el SQL Editor (copia el contenido completo) o con `supabase db push` en el
+proyecto correctamente vinculado. La migración agrega columnas a `profiles`
+sin borrar datos y crea el bucket privado `profile-avatars`, limitado a 2 MiB
+y JPEG, con políticas RLS restringidas a la carpeta del usuario. En Storage,
+confirma que el bucket permanezca privado; no requiere configuración manual
+adicional.

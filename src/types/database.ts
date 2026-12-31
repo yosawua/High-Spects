@@ -90,6 +90,9 @@ export type StudyFileRow = {
 export type ProfileRow = {
   id: string
   theme_id: 'neon-pixel' | 'gris-aqua'
+  display_name: string | null
+  avatar_path: string | null
+  animations_enabled: boolean
   created_at: string
   updated_at: string
 }
@@ -177,8 +180,9 @@ export type Database = {
       >
       profiles: Table<
         ProfileRow,
-        Pick<ProfileRow, 'id'> & Partial<Pick<ProfileRow, 'theme_id' | 'created_at' | 'updated_at'>>,
-        Partial<Pick<ProfileRow, 'theme_id' | 'updated_at'>>
+        Pick<ProfileRow, 'id'> &
+          Partial<Pick<ProfileRow, 'theme_id' | 'display_name' | 'avatar_path' | 'animations_enabled' | 'created_at' | 'updated_at'>>,
+        Partial<Pick<ProfileRow, 'theme_id' | 'display_name' | 'avatar_path' | 'animations_enabled' | 'updated_at'>>
       >
     }
     Views: Record<string, never>
