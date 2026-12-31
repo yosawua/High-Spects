@@ -1,8 +1,14 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv, type UserConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
-export default defineConfig({
+declare const process: {
+  env: Record<string, string | undefined>
+  cwd(): string
+  stdout: { write(message: string): void }
+}
+
+const config: UserConfig = {
   build: {
     rollupOptions: {
       output: {
@@ -62,4 +68,21 @@ export default defineConfig({
       },
     }),
   ],
+}
+
+export default defineConfig(({ command, mode }) => {
+  if (command === 'build' && process.env.VERCEL === '1') {
+    const { VITE_SUPABASE_URL = '' } = loadEnv(mode, process.cwd(), 'VITE_')
+    process.stdout.write(
+      `[Vercel] VITE_SUPABASE_URL=${VITE_SUPABASE_URL || '<missing>'}\n`,
+    )
+
+    if (!/^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(VITE_SUPABASE_URL)) {
+      throw new Error(
+        'VITE_SUPABASE_URL must match ^https://[a-z0-9]+\\.supabase\\.co/?$.',
+      )
+    }
+  }
+
+  return config
 })
