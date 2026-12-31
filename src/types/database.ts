@@ -97,6 +97,40 @@ export type ProfileRow = {
   updated_at: string
 }
 
+export type MoneyCategoryType = 'income' | 'expense'
+
+export type MoneyCategoryRow = {
+  id: string
+  owner_id: string
+  name: string
+  kind: MoneyCategoryType
+  created_at: string
+  updated_at: string
+}
+
+export type MoneyTransactionRow = {
+  id: string
+  owner_id: string
+  category_id: string
+  kind: MoneyCategoryType
+  amount: number
+  occurred_on: string
+  note: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type MonthlyBudgetRow = {
+  id: string
+  owner_id: string
+  category_id: string
+  category_kind: 'expense'
+  budget_month: string
+  amount: number
+  created_at: string
+  updated_at: string
+}
+
 type Table<Row, Insert, Update> = {
   Row: Row
   Insert: Insert
@@ -183,6 +217,24 @@ export type Database = {
         Pick<ProfileRow, 'id'> &
           Partial<Pick<ProfileRow, 'theme_id' | 'display_name' | 'avatar_path' | 'animations_enabled' | 'created_at' | 'updated_at'>>,
         Partial<Pick<ProfileRow, 'theme_id' | 'display_name' | 'avatar_path' | 'animations_enabled' | 'updated_at'>>
+      >
+      money_categories: Table<
+        MoneyCategoryRow,
+        Pick<MoneyCategoryRow, 'name' | 'kind'> &
+          Partial<Pick<MoneyCategoryRow, 'id' | 'owner_id' | 'created_at' | 'updated_at'>>,
+        Partial<Pick<MoneyCategoryRow, 'name' | 'kind' | 'updated_at'>>
+      >
+      money_transactions: Table<
+        MoneyTransactionRow,
+        Pick<MoneyTransactionRow, 'category_id' | 'kind' | 'amount' | 'occurred_on'> &
+          Partial<Pick<MoneyTransactionRow, 'id' | 'owner_id' | 'note' | 'created_at' | 'updated_at'>>,
+        Partial<Pick<MoneyTransactionRow, 'category_id' | 'kind' | 'amount' | 'occurred_on' | 'note' | 'updated_at'>>
+      >
+      monthly_budgets: Table<
+        MonthlyBudgetRow,
+        Pick<MonthlyBudgetRow, 'category_id' | 'budget_month' | 'amount'> &
+          Partial<Pick<MonthlyBudgetRow, 'id' | 'owner_id' | 'category_kind' | 'created_at' | 'updated_at'>>,
+        Partial<Pick<MonthlyBudgetRow, 'category_id' | 'category_kind' | 'budget_month' | 'amount' | 'updated_at'>>
       >
     }
     Views: Record<string, never>

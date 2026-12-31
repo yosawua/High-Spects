@@ -24,8 +24,9 @@ import type {
 } from './types/database'
 
 const ProfileSettings = lazy(() => import('./components/ProfileSettings'))
+const EconomyScreen = lazy(() => import('./components/EconomyScreen'))
 
-type Screen = 'today' | 'calendar' | 'events' | 'subjects' | 'studyDetail'
+type Screen = 'today' | 'calendar' | 'events' | 'subjects' | 'studyDetail' | 'economy'
 type StudyContext = { kind: 'subject'; subjectId: string } | { kind: 'general' }
 type ProjectForm = Pick<ProjectRow, 'name' | 'description' | 'due_at' | 'status'>
 type ProjectPhaseForm = Pick<ProjectPhaseRow, 'name' | 'due_at' | 'status'>
@@ -109,7 +110,7 @@ const navigation: NavigationSection[] = [
     screen: 'subjects',
   },
   { id: 'goals', label: 'Metas', icon: 'goals', disabled: true },
-  { id: 'economy', label: 'Economía', icon: 'economy', disabled: true },
+  { id: 'economy', label: 'Economía', icon: 'economy', screen: 'economy' },
 ]
 
 type NavigationIconName =
@@ -130,6 +131,7 @@ const screenTitles: Record<Screen, string> = {
   events: 'Eventos',
   subjects: 'Estudios',
   studyDetail: 'Estudios',
+  economy: 'Economía',
 }
 
 function getStoredSidebarCollapsed() {
@@ -945,6 +947,11 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
               }
             }}
           />
+        )}
+        {screen === 'economy' && (
+          <Suspense fallback={<div className="loading-line">Abriendo Economía…</div>}>
+            <EconomyScreen supabase={supabase} userId={session.user.id} />
+          </Suspense>
         )}
         </motion.div>
         </AnimatePresence>

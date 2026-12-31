@@ -91,3 +91,19 @@ sin borrar datos y crea el bucket privado `profile-avatars`, limitado a 2 MiB
 y JPEG, con políticas RLS restringidas a la carpeta del usuario. En Storage,
 confirma que el bucket permanezca privado; no requiere configuración manual
 adicional.
+
+## Fase 6: economía personal
+
+Economía incluye categorías editables de ingreso y gasto, movimientos en MXN
+(monto `numeric(12,2)`, fecha y nota), resumen mensual, gastos por categoría y
+presupuestos por categoría de gasto. La barra de presupuesto indica el consumo,
+lo disponible o el excedente. Las categorías usadas por movimientos o
+presupuestos no se pueden borrar para proteger el historial.
+
+Aplica una sola vez `supabase/migrations/20261231000025_personal_finance.sql`:
+en el proyecto correcto de Supabase, abre **SQL Editor → New query**, copia el
+contenido completo del archivo local y ejecútalo. La migración crea las tablas
+`money_categories`, `money_transactions` y `monthly_budgets` con RLS; no modifica
+ni elimina tablas o datos anteriores. Después recarga la aplicación, crea tus
+categorías y registra movimientos. No había tablas ni flujos preexistentes de
+gastos, productos, códigos de barras, sucursales o precios que reutilizar.
