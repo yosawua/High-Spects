@@ -97,6 +97,18 @@ export type GoalStepRow = {
   updated_at: string
 }
 
+export type WishlistItemRow = {
+  id: string
+  owner_id: string
+  name: string
+  price: number | null
+  url: string | null
+  priority: number
+  purchased: boolean
+  created_at: string
+  updated_at: string
+}
+
 export type StudyFileRow = {
   id: string
   owner_id: string
@@ -249,6 +261,11 @@ export type Database = {
         GoalStepRow,
         Pick<GoalStepRow, 'goal_id' | 'name'> & Partial<Pick<GoalStepRow, 'id' | 'owner_id' | 'due_on' | 'completed' | 'created_at' | 'updated_at'>>,
         Partial<Pick<GoalStepRow, 'name' | 'due_on' | 'completed' | 'updated_at'>>
+      >
+      wishlist_items: Table<
+        WishlistItemRow,
+        Pick<WishlistItemRow, 'name'> & Partial<Pick<WishlistItemRow, 'id' | 'owner_id' | 'price' | 'url' | 'priority' | 'purchased' | 'created_at' | 'updated_at'>>,
+        Partial<Pick<WishlistItemRow, 'name' | 'price' | 'url' | 'priority' | 'purchased' | 'updated_at'>>
       >
       study_files: Table<
         StudyFileRow,

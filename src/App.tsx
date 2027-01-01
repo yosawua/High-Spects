@@ -20,6 +20,7 @@ import type {
   EventRow,
   GoalRow,
   GoalStepRow,
+  WishlistItemRow,
   MilestoneRow,
   ProjectPhaseRow,
   ProjectRow,
@@ -34,12 +35,13 @@ const ProfileSettings = lazy(() => import('./components/ProfileSettings'))
 const EconomyScreen = lazy(() => import('./components/EconomyScreen'))
 const NotesScreen = lazy(() => import('./components/NotesScreen'))
 
-type Screen = 'today' | 'calendar' | 'events' | 'subjects' | 'studyDetail' | 'goals' | 'economy' | 'notes'
+type Screen = 'today' | 'calendar' | 'events' | 'subjects' | 'studyDetail' | 'goals' | 'wishlist' | 'economy' | 'notes'
 type StudyContext = { kind: 'subject'; subjectId: string } | { kind: 'general' }
 type ProjectForm = Pick<ProjectRow, 'name' | 'description' | 'due_at' | 'status'>
 type ProjectPhaseForm = Pick<ProjectPhaseRow, 'name' | 'due_at' | 'status'>
 type GoalForm = Pick<GoalRow, 'name' | 'description' | 'due_on'>
 type GoalStepForm = Pick<GoalStepRow, 'name' | 'due_on' | 'completed'>
+type WishlistForm = Pick<WishlistItemRow, 'name' | 'price' | 'url' | 'priority' | 'purchased'>
 type EventTaskForm = Pick<TaskRow, 'name' | 'description' | 'due_at' | 'subject_id' | 'event_id'>
 type DayEventForm = Pick<EventRow, 'name' | 'starts_at' | 'ends_at'> &
   Partial<Pick<EventRow, 'is_all_day'>>
@@ -122,6 +124,7 @@ const navigation: NavigationSection[] = [
     screen: 'subjects',
   },
   { id: 'goals', label: 'Metas', icon: 'goals', screen: 'goals' },
+  { id: 'wishlist', label: 'Lista de deseos', icon: 'notes', screen: 'wishlist' },
   { id: 'economy', label: 'Economía', icon: 'economy', screen: 'economy' },
   { id: 'notes', label: 'Notas', icon: 'notes', screen: 'notes' },
 ]
@@ -145,6 +148,7 @@ const screenTitles: Record<Screen, string> = {
   subjects: 'Estudios',
   studyDetail: 'Estudios',
   goals: 'Metas',
+  wishlist: 'Lista de deseos',
   economy: 'Economía',
   notes: 'Notas',
 }
@@ -199,6 +203,8 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
   const [goals, setGoals] = useState<GoalRow[]>([])
   const [goalSteps, setGoalSteps] = useState<GoalStepRow[]>([])
   const [goalsReady, setGoalsReady] = useState<boolean | null>(null)
+  const [wishlist, setWishlist] = useState<WishlistItemRow[]>([])
+  const [wishlistReady, setWishlistReady] = useState<boolean | null>(null)
   const [projectPhasesReady, setProjectPhasesReady] = useState<boolean | null>(null)
   const [studyFiles, setStudyFiles] = useState<StudyFileRow[]>([])
   const [studyDataReady, setStudyDataReady] = useState<boolean | null>(null)
@@ -341,6 +347,16 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
         setGoalSteps(goalStepResult.data ?? [])
         setGoalsReady(true)
       }
+      const { data: wishlistData, error: wishlistError } = await supabase
+        .from('wishlist_items').select('*').order('purchased').order('priority', { ascending: false })
+      if (wishlistError) {
+        setWishlist([])
+        setWishlistReady(false)
+        setError(`No se pudo cargar la lista de deseos: ${wishlistError.message}`)
+      } else {
+        setWishlist(wishlistData ?? [])
+        setWishlistReady(true)
+      }
     } catch (cause) {
       const failure = describeSupabaseFailure(cause, 'No se pudieron cargar tus datos.')
       setError(failure.message)
@@ -364,6 +380,8 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
       setGoals([])
       setGoalSteps([])
       setGoalsReady(null)
+      setWishlist([])
+      setWishlistReady(null)
       setStudyFiles([])
       setStudyDataReady(null)
       setSettingsOpen(false)
@@ -878,6 +896,15 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             }}
           />
         )}
+        {screen === 'wishlist' && <WishlistScreen
+          items={wishlist}
+          ready={wishlistReady === true}
+          busy={busy}
+          onSave={(id, form) => runMutation(() => id
+            ? supabase.from('wishlist_items').update({ ...form, updated_at: new Date().toISOString() }).eq('id', id)
+            : supabase.from('wishlist_items').insert(form))}
+          onDelete={(item) => { if (window.confirm(`¿Borrar “${item.name}” de tu lista?`)) void runMutation(() => supabase.from('wishlist_items').delete().eq('id', item.id)) }}
+        />}
         {screen === 'subjects' && (
           <SubjectsScreen
             subjects={subjects}
@@ -1884,6 +1911,45 @@ function SubjectsScreen({
       </section>
     </div>
   )
+}
+
+function WishlistScreen({
+  items,
+  ready,
+  busy,
+  onSave,
+  onDelete,
+}: {
+  items: WishlistItemRow[]
+  ready: boolean
+  busy: boolean
+  onSave: (id: string | null, form: WishlistForm) => Promise<boolean>
+  onDelete: (item: WishlistItemRow) => void
+}) {
+  const [editing, setEditing] = useState<WishlistItemRow | null>(null)
+  const [name, setName] = useState('')
+  const [price, setPrice] = useState('')
+  const [url, setUrl] = useState('')
+  const [priority, setPriority] = useState('3')
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const saved = await onSave(editing?.id ?? null, { name: name.trim(), price: price ? Number(price) : null, url: url.trim() || null, priority: Number(priority), purchased: editing?.purchased ?? false })
+    if (saved) { setEditing(null); setName(''); setPrice(''); setUrl(''); setPriority('3') }
+  }
+  if (!ready) return <section className="panel"><p className="study-setup-notice">Aplica la migración <code>20270101010000_wishlist.sql</code> para habilitar la lista.</p></section>
+  return <div className="page-content">
+    <section className="panel form-panel"><PanelHeading title={editing ? 'Editar deseo' : 'Agregar a deseos'} /><form className="form-grid" onSubmit={(event) => void submit(event)}>
+      <label className="field-wide">Nombre<input maxLength={160} onChange={(event) => setName(event.target.value)} required value={name} /></label>
+      <label>Precio <span className="optional">opcional</span><input min="0" onChange={(event) => setPrice(event.target.value)} step="0.01" type="number" value={price} /></label>
+      <label>Prioridad<select onChange={(event) => setPriority(event.target.value)} value={priority}><option value="5">Muy alta</option><option value="4">Alta</option><option value="3">Media</option><option value="2">Baja</option><option value="1">Muy baja</option></select></label>
+      <label className="field-wide">Enlace <span className="optional">opcional</span><input onChange={(event) => setUrl(event.target.value)} type="url" value={url} /></label>
+      <div className="field-action day-form-buttons"><button className="primary-button" disabled={busy || !name.trim()} type="submit">{editing ? 'Guardar cambios' : 'Agregar deseo'}</button>{editing && <button className="secondary-button" onClick={() => { setEditing(null); setName(''); setPrice(''); setUrl(''); setPriority('3') }} type="button">Cancelar</button>}</div>
+    </form></section>
+    <section className="panel"><PanelHeading title="Lista de deseos" count={items.length} />{items.length ? <div className="phase-list">{items.map((item) => <article className="phase-card" key={item.id}>
+      <label className="goal-step-check"><input checked={item.purchased} disabled={busy} onChange={(event) => void onSave(item.id, { name: item.name, price: item.price, url: item.url, priority: item.priority, purchased: event.target.checked })} type="checkbox" /><span className={item.purchased ? 'goal-step-done' : ''}>{item.name}</span></label>
+      <div className="project-actions"><span>Prioridad {item.priority}/5</span>{item.price !== null && <span>{new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(item.price)}</span>}{item.url && <a href={item.url} rel="noreferrer" target="_blank">Abrir enlace</a>}<button className="text-button" disabled={busy} onClick={() => { setEditing(item); setName(item.name); setPrice(item.price?.toString() ?? ''); setUrl(item.url ?? ''); setPriority(String(item.priority)) }} type="button">Editar</button><button className="text-button danger-text" disabled={busy} onClick={() => onDelete(item)} type="button">Borrar</button></div>
+    </article>)}</div> : <EmptyState title="Lista vacía" detail="Agrega algo que quieras recordar o comprar." />}</section>
+  </div>
 }
 
 function GoalsScreen({
