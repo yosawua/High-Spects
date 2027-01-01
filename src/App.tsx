@@ -18,6 +18,8 @@ import {
 import { applyTheme, getStoredTheme, type ThemeId } from './themes'
 import type {
   EventRow,
+  GoalRow,
+  GoalStepRow,
   MilestoneRow,
   ProjectPhaseRow,
   ProjectRow,
@@ -32,10 +34,12 @@ const ProfileSettings = lazy(() => import('./components/ProfileSettings'))
 const EconomyScreen = lazy(() => import('./components/EconomyScreen'))
 const NotesScreen = lazy(() => import('./components/NotesScreen'))
 
-type Screen = 'today' | 'calendar' | 'events' | 'subjects' | 'studyDetail' | 'economy' | 'notes'
+type Screen = 'today' | 'calendar' | 'events' | 'subjects' | 'studyDetail' | 'goals' | 'economy' | 'notes'
 type StudyContext = { kind: 'subject'; subjectId: string } | { kind: 'general' }
 type ProjectForm = Pick<ProjectRow, 'name' | 'description' | 'due_at' | 'status'>
 type ProjectPhaseForm = Pick<ProjectPhaseRow, 'name' | 'due_at' | 'status'>
+type GoalForm = Pick<GoalRow, 'name' | 'description' | 'due_on'>
+type GoalStepForm = Pick<GoalStepRow, 'name' | 'due_on' | 'completed'>
 type EventTaskForm = Pick<TaskRow, 'name' | 'description' | 'due_at' | 'subject_id' | 'event_id'>
 type DayEventForm = Pick<EventRow, 'name' | 'starts_at' | 'ends_at'> &
   Partial<Pick<EventRow, 'is_all_day'>>
@@ -117,7 +121,7 @@ const navigation: NavigationSection[] = [
     icon: 'studies',
     screen: 'subjects',
   },
-  { id: 'goals', label: 'Metas', icon: 'goals', disabled: true },
+  { id: 'goals', label: 'Metas', icon: 'goals', screen: 'goals' },
   { id: 'economy', label: 'Economía', icon: 'economy', screen: 'economy' },
   { id: 'notes', label: 'Notas', icon: 'notes', screen: 'notes' },
 ]
@@ -140,6 +144,7 @@ const screenTitles: Record<Screen, string> = {
   events: 'Eventos',
   subjects: 'Estudios',
   studyDetail: 'Estudios',
+  goals: 'Metas',
   economy: 'Economía',
   notes: 'Notas',
 }
@@ -191,6 +196,9 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
   const [reminderTableReady, setReminderTableReady] = useState<boolean | null>(null)
   const [projects, setProjects] = useState<ProjectRow[]>([])
   const [projectPhases, setProjectPhases] = useState<ProjectPhaseRow[]>([])
+  const [goals, setGoals] = useState<GoalRow[]>([])
+  const [goalSteps, setGoalSteps] = useState<GoalStepRow[]>([])
+  const [goalsReady, setGoalsReady] = useState<boolean | null>(null)
   const [projectPhasesReady, setProjectPhasesReady] = useState<boolean | null>(null)
   const [studyFiles, setStudyFiles] = useState<StudyFileRow[]>([])
   const [studyDataReady, setStudyDataReady] = useState<boolean | null>(null)
@@ -318,6 +326,21 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
           setProjectPhasesReady(true)
         }
       }
+      const [goalResult, goalStepResult] = await Promise.all([
+        supabase.from('goals').select('*').order('due_on', { nullsFirst: false }),
+        supabase.from('goal_steps').select('*').order('due_on', { nullsFirst: false }),
+      ])
+      const goalFailure = goalResult.error ?? goalStepResult.error
+      if (goalFailure) {
+        setGoals([])
+        setGoalSteps([])
+        setGoalsReady(false)
+        setError(`No se pudieron cargar las metas: ${goalFailure.message}`)
+      } else {
+        setGoals(goalResult.data ?? [])
+        setGoalSteps(goalStepResult.data ?? [])
+        setGoalsReady(true)
+      }
     } catch (cause) {
       const failure = describeSupabaseFailure(cause, 'No se pudieron cargar tus datos.')
       setError(failure.message)
@@ -338,6 +361,9 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
       setProjects([])
       setProjectPhases([])
       setProjectPhasesReady(null)
+      setGoals([])
+      setGoalSteps([])
+      setGoalsReady(null)
       setStudyFiles([])
       setStudyDataReady(null)
       setSettingsOpen(false)
@@ -826,6 +852,28 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             onDeleteEvent={(event) => {
               if (window.confirm(`¿Eliminar el evento “${event.name}”?`)) {
                 void runMutation(() => supabase.from('events').delete().eq('id', event.id))
+              }
+            }}
+          />
+        )}
+        {screen === 'goals' && (
+          <GoalsScreen
+            goals={goals}
+            steps={goalSteps}
+            ready={goalsReady === true}
+            busy={busy}
+            onCreate={(form) => runMutation(() => supabase.from('goals').insert(form))}
+            onUpdate={(id, form) => runMutation(() => supabase.from('goals').update({ ...form, updated_at: new Date().toISOString() }).eq('id', id))}
+            onDelete={(goal) => {
+              if (window.confirm(`¿Borrar la meta “${goal.name}” y sus pasos?`)) {
+                void runMutation(() => supabase.from('goals').delete().eq('id', goal.id))
+              }
+            }}
+            onCreateStep={(goalId, form) => runMutation(() => supabase.from('goal_steps').insert({ ...form, goal_id: goalId }))}
+            onUpdateStep={(id, form) => runMutation(() => supabase.from('goal_steps').update({ ...form, updated_at: new Date().toISOString() }).eq('id', id))}
+            onDeleteStep={(step) => {
+              if (window.confirm(`¿Borrar el paso “${step.name}”?`)) {
+                void runMutation(() => supabase.from('goal_steps').delete().eq('id', step.id))
               }
             }}
           />
@@ -1833,6 +1881,104 @@ function SubjectsScreen({
         ) : (
           <EmptyState title="Agrega tu primera materia" detail="Cada materia tendrá tareas, proyectos y archivos." />
         )}
+      </section>
+    </div>
+  )
+}
+
+function GoalsScreen({
+  goals,
+  steps,
+  ready,
+  busy,
+  onCreate,
+  onUpdate,
+  onDelete,
+  onCreateStep,
+  onUpdateStep,
+  onDeleteStep,
+}: {
+  goals: GoalRow[]
+  steps: GoalStepRow[]
+  ready: boolean
+  busy: boolean
+  onCreate: (form: GoalForm) => Promise<boolean>
+  onUpdate: (id: string, form: GoalForm) => Promise<boolean>
+  onDelete: (goal: GoalRow) => void
+  onCreateStep: (goalId: string, form: GoalStepForm) => Promise<boolean>
+  onUpdateStep: (id: string, form: GoalStepForm) => Promise<boolean>
+  onDeleteStep: (step: GoalStepRow) => void
+}) {
+  const [editing, setEditing] = useState<GoalRow | null>(null)
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const [dueOn, setDueOn] = useState('')
+  const [stepGoalId, setStepGoalId] = useState<string | null>(null)
+  const [editingStep, setEditingStep] = useState<GoalStepRow | null>(null)
+  const [stepName, setStepName] = useState('')
+  const [stepDueOn, setStepDueOn] = useState('')
+
+  function reset() {
+    setEditing(null)
+    setName('')
+    setDescription('')
+    setDueOn('')
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form: GoalForm = { name: name.trim(), description: description.trim() || null, due_on: dueOn || null }
+    const saved = editing ? await onUpdate(editing.id, form) : await onCreate(form)
+    if (saved) reset()
+  }
+
+  async function submitStep(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (editingStep) {
+      const saved = await onUpdateStep(editingStep.id, { name: stepName.trim(), due_on: stepDueOn || null, completed: editingStep.completed })
+      if (saved) { setEditingStep(null); setStepName(''); setStepDueOn('') }
+    } else if (stepGoalId) {
+      const saved = await onCreateStep(stepGoalId, { name: stepName.trim(), due_on: stepDueOn || null, completed: false })
+      if (saved) { setStepName(''); setStepDueOn('') }
+    }
+  }
+
+  if (!ready) {
+    return <section className="panel"><p className="study-setup-notice">Aplica la migración <code>20270101000000_goals.sql</code> para habilitar Metas.</p></section>
+  }
+
+  return (
+    <div className="page-content">
+      <section className="panel form-panel">
+        <PanelHeading title={editing ? 'Editar meta' : 'Nueva meta'} />
+        <form className="form-grid" onSubmit={(event) => void submit(event)}>
+          <label className="field-wide">Nombre<input maxLength={160} onChange={(event) => setName(event.target.value)} required value={name} /></label>
+          <label className="field-wide">Descripción<textarea onChange={(event) => setDescription(event.target.value)} rows={2} value={description} /></label>
+          <label>Fecha límite<input onChange={(event) => setDueOn(event.target.value)} type="date" value={dueOn} /></label>
+          <div className="field-action day-form-buttons">
+            <button className="primary-button" disabled={busy || !name.trim()} type="submit">{busy ? 'Guardando…' : editing ? 'Guardar cambios' : 'Crear meta'}</button>
+            {editing && <button className="secondary-button" onClick={reset} type="button">Cancelar</button>}
+          </div>
+        </form>
+      </section>
+      <section className="panel">
+        <PanelHeading title="Metas" count={goals.length} />
+        {goals.length ? <div className="project-list">{goals.map((goal) => {
+          const goalItems = steps.filter((step) => step.goal_id === goal.id)
+          const completed = goalItems.filter((step) => step.completed).length
+          const progress = goalItems.length ? Math.round(completed / goalItems.length * 100) : 0
+          return <article className="project-card" key={goal.id}>
+            <div className="project-card-heading"><div><h3>{goal.name}</h3>{goal.description && <p>{goal.description}</p>}{goal.due_on && <span className="project-due">Fecha límite · {formatDate(new Date(`${goal.due_on}T12:00:00`))}</span>}</div></div>
+            <div className="phase-progress-heading"><span>{completed} de {goalItems.length} pasos completados</span><strong>{progress}%</strong></div>
+            <div aria-label={`Avance de ${goal.name}: ${progress}%`} aria-valuemax={100} aria-valuemin={0} aria-valuenow={progress} className="phase-progress" role="progressbar"><span style={{ width: `${progress}%` }} /></div>
+            {goalItems.length > 0 && <div className="phase-list">{goalItems.map((step) => <article className="phase-card" key={step.id}>
+              <div className="goal-step-main"><label className="goal-step-check"><input checked={step.completed} disabled={busy} onChange={(event) => void onUpdateStep(step.id, { name: step.name, due_on: step.due_on, completed: event.target.checked })} type="checkbox" /><span className={step.completed ? 'goal-step-done' : ''}>{step.name}</span></label>{step.due_on && <small>Fecha · {formatDate(new Date(`${step.due_on}T12:00:00`))}</small>}</div>
+              <div className="project-actions"><button className="text-button" disabled={busy} onClick={() => { setEditingStep(step); setStepGoalId(goal.id); setStepName(step.name); setStepDueOn(step.due_on ?? '') }} type="button">Editar</button><button className="text-button danger-text" disabled={busy} onClick={() => onDeleteStep(step)} type="button">Borrar</button></div>
+            </article>)}</div>}
+            {stepGoalId === goal.id ? <form className="phase-form" onSubmit={(event) => void submitStep(event)}><label>{editingStep ? 'Editar paso' : 'Nuevo paso'}<input maxLength={160} onChange={(event) => setStepName(event.target.value)} required value={stepName} /></label><label>Fecha<input onChange={(event) => setStepDueOn(event.target.value)} type="date" value={stepDueOn} /></label><div className="phase-form-actions"><button className="secondary-button" disabled={busy || !stepName.trim()} type="submit">{editingStep ? 'Guardar paso' : 'Agregar paso'}</button><button className="text-button" onClick={() => { setStepGoalId(null); setEditingStep(null); setStepName(''); setStepDueOn('') }} type="button">Cancelar</button></div></form> : <button className="secondary-button" disabled={busy} onClick={() => { setStepGoalId(goal.id); setEditingStep(null); setStepName(''); setStepDueOn('') }} type="button">Agregar paso</button>}
+            <div className="project-actions"><button className="secondary-button" disabled={busy} onClick={() => { setEditing(goal); setName(goal.name); setDescription(goal.description ?? ''); setDueOn(goal.due_on ?? '') }} type="button">Editar</button><button className="text-button danger-text" disabled={busy} onClick={() => onDelete(goal)} type="button">Borrar meta</button></div>
+          </article>
+        })}</div> : <EmptyState title="Sin metas" detail="Crea una meta y agrega pasos para seguir tu avance." />}
       </section>
     </div>
   )

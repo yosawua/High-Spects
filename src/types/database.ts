@@ -76,6 +76,27 @@ export type ProjectPhaseRow = {
   updated_at: string
 }
 
+export type GoalRow = {
+  id: string
+  owner_id: string
+  name: string
+  description: string | null
+  due_on: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type GoalStepRow = {
+  id: string
+  owner_id: string
+  goal_id: string
+  name: string
+  due_on: string | null
+  completed: boolean
+  created_at: string
+  updated_at: string
+}
+
 export type StudyFileRow = {
   id: string
   owner_id: string
@@ -218,6 +239,16 @@ export type Database = {
         Pick<ProjectPhaseRow, 'project_id' | 'name'> &
           Partial<Pick<ProjectPhaseRow, 'id' | 'owner_id' | 'due_at' | 'status' | 'created_at' | 'updated_at'>>,
         Partial<Pick<ProjectPhaseRow, 'name' | 'due_at' | 'status' | 'updated_at'>>
+      >
+      goals: Table<
+        GoalRow,
+        Pick<GoalRow, 'name'> & Partial<Pick<GoalRow, 'id' | 'owner_id' | 'description' | 'due_on' | 'created_at' | 'updated_at'>>,
+        Partial<Pick<GoalRow, 'name' | 'description' | 'due_on' | 'updated_at'>>
+      >
+      goal_steps: Table<
+        GoalStepRow,
+        Pick<GoalStepRow, 'goal_id' | 'name'> & Partial<Pick<GoalStepRow, 'id' | 'owner_id' | 'due_on' | 'completed' | 'created_at' | 'updated_at'>>,
+        Partial<Pick<GoalStepRow, 'name' | 'due_on' | 'completed' | 'updated_at'>>
       >
       study_files: Table<
         StudyFileRow,

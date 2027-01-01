@@ -3339,3 +3339,9 @@ input[type='color'] {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
 }
+
+.goal-step-check { display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--color-text-strong); font-size: 12px; }
+.goal-step-check input { accent-color: var(--color-highlight); }
+.goal-step-done { color: var(--color-muted); text-decoration: line-through; }
+.goal-step-main { display: grid; gap: 5px; min-width: 0; }
+.goal-step-main small { color: var(--color-muted); font-size: 10px; }
