@@ -109,6 +109,15 @@ export type WishlistItemRow = {
   updated_at: string
 }
 
+export type TaskTimeSessionRow = {
+  id: string
+  owner_id: string
+  task_id: string
+  started_at: string
+  ended_at: string | null
+  created_at: string
+}
+
 export type StudyFileRow = {
   id: string
   owner_id: string
@@ -267,6 +276,11 @@ export type Database = {
         WishlistItemRow,
         Pick<WishlistItemRow, 'name'> & Partial<Pick<WishlistItemRow, 'id' | 'owner_id' | 'price' | 'url' | 'priority' | 'purchased' | 'created_at' | 'updated_at'>>,
         Partial<Pick<WishlistItemRow, 'name' | 'price' | 'url' | 'priority' | 'purchased' | 'updated_at'>>
+      >
+      task_time_sessions: Table<
+        TaskTimeSessionRow,
+        Pick<TaskTimeSessionRow, 'task_id'> & Partial<Pick<TaskTimeSessionRow, 'id' | 'owner_id' | 'started_at' | 'ended_at' | 'created_at'>>,
+        Partial<Pick<TaskTimeSessionRow, 'task_id' | 'started_at' | 'ended_at'>>
       >
       study_files: Table<
         StudyFileRow,

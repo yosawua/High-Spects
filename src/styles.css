@@ -3348,3 +3348,11 @@ input[type='color'] {
 
 .settings-extra { display: grid; gap: 10px; padding-top: 14px; border-top: var(--border-width-thin) solid var(--color-border); }
 .settings-extra h3 { margin: 0; color: var(--color-text-strong); font-size: 13px; }
+
+.task-timer-panel { display: grid; gap: 12px; }
+.task-timer-running { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.task-timer-running strong { flex: 1 1 160px; color: var(--color-text-strong); }
+.task-timer-running output { color: var(--color-highlight); font-variant-numeric: tabular-nums; font-weight: 700; }
+.task-time-totals { display: grid; gap: 6px; }
+.task-time-totals > div { display: flex; justify-content: space-between; gap: 10px; color: var(--color-muted); font-size: 11px; }
+.task-time-totals strong { color: var(--color-text-strong); font-variant-numeric: tabular-nums; }

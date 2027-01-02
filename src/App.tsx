@@ -21,6 +21,7 @@ import type {
   GoalRow,
   GoalStepRow,
   WishlistItemRow,
+  TaskTimeSessionRow,
   MilestoneRow,
   ProjectPhaseRow,
   ProjectRow,
@@ -205,6 +206,8 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
   const [goalsReady, setGoalsReady] = useState<boolean | null>(null)
   const [wishlist, setWishlist] = useState<WishlistItemRow[]>([])
   const [wishlistReady, setWishlistReady] = useState<boolean | null>(null)
+  const [timeSessions, setTimeSessions] = useState<TaskTimeSessionRow[]>([])
+  const [timeSessionsReady, setTimeSessionsReady] = useState<boolean | null>(null)
   const [projectPhasesReady, setProjectPhasesReady] = useState<boolean | null>(null)
   const [studyFiles, setStudyFiles] = useState<StudyFileRow[]>([])
   const [studyDataReady, setStudyDataReady] = useState<boolean | null>(null)
@@ -358,6 +361,15 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
         setWishlist(wishlistData ?? [])
         setWishlistReady(true)
       }
+      const { data: timeSessionData, error: timeSessionError } = await supabase
+        .from('task_time_sessions').select('*').order('started_at', { ascending: false })
+      if (timeSessionError) {
+        setTimeSessions([])
+        setTimeSessionsReady(false)
+      } else {
+        setTimeSessions(timeSessionData ?? [])
+        setTimeSessionsReady(true)
+      }
     } catch (cause) {
       const failure = describeSupabaseFailure(cause, 'No se pudieron cargar tus datos.')
       setError(failure.message)
@@ -383,6 +395,8 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
       setGoalsReady(null)
       setWishlist([])
       setWishlistReady(null)
+      setTimeSessions([])
+      setTimeSessionsReady(null)
       setStudyFiles([])
       setStudyDataReady(null)
       setSettingsOpen(false)
@@ -1013,9 +1027,13 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             busy={busy}
             studyDataReady={studyDataReady}
             projectPhasesReady={projectPhasesReady}
+            timeSessions={timeSessions}
+            timeSessionsReady={timeSessionsReady === true}
             supabase={supabase}
             userId={session.user.id}
             onBack={() => navigateTo('subjects')}
+            onStartTimer={(taskId) => runMutation(() => supabase.from('task_time_sessions').insert({ task_id: taskId }))}
+            onStopTimer={(sessionId) => runMutation(() => supabase.from('task_time_sessions').update({ ended_at: new Date().toISOString() }).eq('id', sessionId))}
             onCreateTask={(form) => runMutation(() => supabase.from('tasks').insert(form))}
             onToggleTask={(task) => {
               const completed = task.status !== 'completed'
@@ -1429,12 +1447,55 @@ function TodayScreen({
   )
 }
 
+function TaskTimerPanel({
+  tasks,
+  sessions,
+  busy,
+  onStart,
+  onStop,
+}: {
+  tasks: TaskRow[]
+  sessions: TaskTimeSessionRow[]
+  busy: boolean
+  onStart: (taskId: string) => Promise<boolean>
+  onStop: (sessionId: string) => Promise<boolean>
+}) {
+  const [selectedTaskId, setSelectedTaskId] = useState('')
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const running = sessions.find((session) => !session.ended_at)
+  const taskById = new Map(tasks.map((task) => [task.id, task]))
+  const formatDuration = (milliseconds: number) => {
+    const total = Math.max(0, Math.floor(milliseconds / 1000))
+    const hours = Math.floor(total / 3600)
+    const minutes = Math.floor((total % 3600) / 60)
+    const seconds = total % 60
+    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+  }
+  const totals = tasks.map((task) => ({
+    task,
+    milliseconds: sessions.filter((session) => session.task_id === task.id).reduce((sum, session) =>
+      sum + Math.max(0, new Date(session.ended_at ?? new Date(now).toISOString()).getTime() - new Date(session.started_at).getTime()), 0),
+  })).filter((item) => item.milliseconds > 0).sort((a, b) => b.milliseconds - a.milliseconds)
+  return <div className="task-timer-panel">
+    {running ? <div className="task-timer-running"><strong>{taskById.get(running.task_id)?.name ?? 'Tarea'}</strong><output aria-live="off">{formatDuration(now - new Date(running.started_at).getTime())}</output><button className="primary-button" disabled={busy} onClick={() => void onStop(running.id)} type="button">Detener y guardar</button></div> : <div className="day-form-buttons"><label className="settings-field">Tarea<select onChange={(event) => setSelectedTaskId(event.target.value)} value={selectedTaskId}><option value="">Elige una tarea</option>{tasks.filter((task) => task.status !== 'completed').map((task) => <option key={task.id} value={task.id}>{task.name}</option>)}</select></label><button className="primary-button" disabled={busy || !selectedTaskId} onClick={() => void onStart(selectedTaskId)} type="button">Iniciar cronómetro</button></div>}
+    {totals.length > 0 && <div className="task-time-totals">{totals.map(({ task, milliseconds }) => <div key={task.id}><span>{task.name}</span><strong>{formatDuration(milliseconds)}</strong></div>)}</div>}
+  </div>
+}
+
 function TasksScreen({
   tasks,
   subjects,
   events,
   fixedSubjectId,
   busy,
+  timeSessions,
+  timeSessionsReady,
+  onStartTimer,
+  onStopTimer,
   onCreate,
   onToggle,
   onDelete,
@@ -1444,6 +1505,10 @@ function TasksScreen({
   events: EventRow[]
   fixedSubjectId: string | null
   busy: boolean
+  timeSessions: TaskTimeSessionRow[]
+  timeSessionsReady: boolean
+  onStartTimer: (taskId: string) => Promise<boolean>
+  onStopTimer: (sessionId: string) => Promise<boolean>
   onCreate: (form: {
     name: string
     description: string | null
@@ -1509,6 +1574,10 @@ function TasksScreen({
             </button>
           </div>
         </form>
+      </section>
+      <section className="panel">
+        <PanelHeading title="Tiempo por tarea" />
+        {!timeSessionsReady ? <p className="study-setup-notice">Aplica <code>20270101030000_task_time_sessions.sql</code> para guardar sesiones.</p> : <TaskTimerPanel tasks={activeTasks} sessions={timeSessions} busy={busy} onStart={onStartTimer} onStop={onStopTimer} />}
       </section>
       <section className="panel">
         <PanelHeading title="Todas las tareas" count={activeTasks.length} />
@@ -2119,9 +2188,13 @@ function StudyWorkspace({
   busy,
   studyDataReady,
   projectPhasesReady,
+  timeSessions,
+  timeSessionsReady,
   supabase,
   userId,
   onBack,
+  onStartTimer,
+  onStopTimer,
   onCreateTask,
   onToggleTask,
   onDeleteTask,
@@ -2146,9 +2219,13 @@ function StudyWorkspace({
   busy: boolean
   studyDataReady: boolean | null
   projectPhasesReady: boolean | null
+  timeSessions: TaskTimeSessionRow[]
+  timeSessionsReady: boolean
   supabase: ReturnType<typeof createSupabaseClient>
   userId: string
   onBack: () => void
+  onStartTimer: (taskId: string) => Promise<boolean>
+  onStopTimer: (sessionId: string) => Promise<boolean>
   onCreateTask: (form: {
     name: string
     description: string | null
@@ -2229,6 +2306,10 @@ function StudyWorkspace({
             events={events}
             fixedSubjectId={subjectId}
             busy={busy}
+            timeSessions={timeSessions.filter((item) => tasks.some((task) => task.id === item.task_id))}
+            timeSessionsReady={timeSessionsReady}
+            onStartTimer={onStartTimer}
+            onStopTimer={onStopTimer}
             onCreate={onCreateTask}
             onToggle={onToggleTask}
             onDelete={onDeleteTask}
