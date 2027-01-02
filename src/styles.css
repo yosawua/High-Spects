@@ -3345,3 +3345,6 @@ input[type='color'] {
 .goal-step-done { color: var(--color-muted); text-decoration: line-through; }
 .goal-step-main { display: grid; gap: 5px; min-width: 0; }
 .goal-step-main small { color: var(--color-muted); font-size: 10px; }
+
+.settings-extra { display: grid; gap: 10px; padding-top: 14px; border-top: var(--border-width-thin) solid var(--color-border); }
+.settings-extra h3 { margin: 0; color: var(--color-text-strong); font-size: 13px; }

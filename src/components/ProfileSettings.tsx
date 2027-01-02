@@ -11,11 +11,15 @@ export type ProfileSettingsProps = {
   theme: ThemeId
   themeSaving: boolean
   animationsEnabled: boolean
+  timeZone: string
   settingsReady: boolean
   settingsError: string
   onClose: () => void
   onThemeChange: (theme: ThemeId) => void
   onSaveProfile: (displayName: string | null, animationsEnabled: boolean) => Promise<string | null>
+  onSaveTimeZone: (timeZone: string) => Promise<string | null>
+  onChangePassword: (password: string) => Promise<string | null>
+  onExportData: () => Promise<string | null>
   onSaveAvatar: (image: Blob) => Promise<string | null>
   onSignOut: () => void
 }
@@ -27,11 +31,15 @@ export default function ProfileSettings({
   theme,
   themeSaving,
   animationsEnabled,
+  timeZone,
   settingsReady,
   settingsError,
   onClose,
   onThemeChange,
   onSaveProfile,
+  onSaveTimeZone,
+  onChangePassword,
+  onExportData,
   onSaveAvatar,
   onSignOut,
 }: ProfileSettingsProps) {
@@ -40,6 +48,9 @@ export default function ProfileSettings({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [cropFile, setCropFile] = useState<File | null>(null)
+  const [nextTimeZone, setNextTimeZone] = useState(timeZone)
+  const [password, setPassword] = useState('')
+  const [passwordConfirm, setPasswordConfirm] = useState('')
 
   useEffect(() => {
     setName(displayName)
@@ -68,6 +79,10 @@ export default function ProfileSettings({
     try {
       const saveError = await onSaveProfile(name.trim() || null, animations)
       if (saveError) setError(saveError)
+      else {
+        const zoneError = await onSaveTimeZone(nextTimeZone)
+        if (zoneError) setError(zoneError)
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'No se pudieron guardar tus ajustes.')
     } finally {
@@ -142,6 +157,13 @@ export default function ProfileSettings({
             </label>
 
             <label className="settings-field">
+              Zona horaria
+              <select disabled={!settingsReady || busy} onChange={(event) => setNextTimeZone(event.target.value)} value={nextTimeZone}>
+                {[timeZone, 'America/Mexico_City', 'America/Monterrey', 'America/Tijuana', 'America/Cancun', 'America/Bogota', 'America/Lima', 'America/Santiago', 'America/Argentina/Buenos_Aires', 'America/Los_Angeles', 'America/New_York', 'Europe/Madrid', 'Europe/London', 'UTC'].filter((zone, index, all) => all.indexOf(zone) === index).map((zone) => <option key={zone} value={zone}>{zone}</option>)}
+              </select>
+            </label>
+
+            <label className="settings-field">
               Tema visual
               <select
                 disabled={themeSaving}
@@ -187,6 +209,13 @@ export default function ProfileSettings({
                 Cerrar sesión
               </button>
             </div>
+            <section className="settings-extra">
+              <h3>Contraseña</h3>
+              <label className="settings-field">Nueva contraseña<input autoComplete="new-password" minLength={8} onChange={(event) => setPassword(event.target.value)} type="password" value={password} /></label>
+              <label className="settings-field">Confirmar contraseña<input autoComplete="new-password" onChange={(event) => setPasswordConfirm(event.target.value)} type="password" value={passwordConfirm} /></label>
+              <button className="secondary-button" disabled={busy || password.length < 8 || password !== passwordConfirm} onClick={() => { setBusy(true); void onChangePassword(password).then((message) => { setError(message ?? 'Contraseña actualizada.'); if (!message) { setPassword(''); setPasswordConfirm('') } }).finally(() => setBusy(false)) }} type="button">Cambiar contraseña</button>
+            </section>
+            <section className="settings-extra"><h3>Mis datos</h3><button className="secondary-button" disabled={busy} onClick={() => { setBusy(true); void onExportData().then((message) => setError(message ?? '')).finally(() => setBusy(false)) }} type="button">Exportar JSON</button></section>
           </div>
         </section>
       </div>

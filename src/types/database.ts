@@ -127,6 +127,7 @@ export type ProfileRow = {
   display_name: string | null
   avatar_path: string | null
   animations_enabled: boolean
+  time_zone: string
   created_at: string
   updated_at: string
 }
@@ -276,8 +277,8 @@ export type Database = {
       profiles: Table<
         ProfileRow,
         Pick<ProfileRow, 'id'> &
-          Partial<Pick<ProfileRow, 'theme_id' | 'display_name' | 'avatar_path' | 'animations_enabled' | 'created_at' | 'updated_at'>>,
-        Partial<Pick<ProfileRow, 'theme_id' | 'display_name' | 'avatar_path' | 'animations_enabled' | 'updated_at'>>
+        Partial<Pick<ProfileRow, 'theme_id' | 'display_name' | 'avatar_path' | 'animations_enabled' | 'time_zone' | 'created_at' | 'updated_at'>>,
+        Partial<Pick<ProfileRow, 'theme_id' | 'display_name' | 'avatar_path' | 'animations_enabled' | 'time_zone' | 'updated_at'>>
       >
       notes: Table<
         NoteRow,

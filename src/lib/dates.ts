@@ -1,4 +1,8 @@
-export const APP_TIME_ZONE = 'America/Monterrey'
+export let APP_TIME_ZONE = 'America/Monterrey'
+
+export function setAppTimeZone(timeZone: string) {
+  APP_TIME_ZONE = timeZone
+}
 
 function dateParts(date: Date, timeZone = APP_TIME_ZONE) {
   const parts = new Intl.DateTimeFormat('en-CA', {

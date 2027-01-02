@@ -8,7 +8,7 @@ import {
   useReducedMotion,
 } from 'motion/react'
 import type { Session } from '@supabase/supabase-js'
-import { APP_TIME_ZONE, currentDateKey, currentMonthKey, dateKey, formatDate, formatDateTime, fromDateTimeInput, toDateTimeInput } from './lib/dates'
+import { APP_TIME_ZONE, currentDateKey, currentMonthKey, dateKey, formatDate, formatDateTime, fromDateTimeInput, setAppTimeZone, toDateTimeInput } from './lib/dates'
 import { clearNetworkFailure, createSupabaseClient, takeNetworkFailure } from './lib/supabase'
 import {
   buildEventMutationPayload,
@@ -215,6 +215,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
   const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null)
   const [profileSettingsReady, setProfileSettingsReady] = useState<boolean | null>(null)
   const [profileSettingsError, setProfileSettingsError] = useState('')
+  const [timeZone, setTimeZone] = useState(APP_TIME_ZONE)
   const [animationsEnabled, setAnimationsEnabled] = useState(getStoredAnimationsPreference)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -425,7 +426,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
 
         const { data: settingsData, error: settingsError } = await supabase
           .from('profiles')
-          .select('display_name, avatar_path, animations_enabled')
+          .select('display_name, avatar_path, animations_enabled, time_zone')
           .eq('id', userId)
           .maybeSingle()
         if (settingsError) throw new Error(settingsError.message)
@@ -437,6 +438,8 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
           setProfileAvatarUrl(null)
           setAnimationsEnabled(selectedAnimations)
           applyAnimationsPreference(selectedAnimations)
+          setTimeZone(settingsData.time_zone)
+          setAppTimeZone(settingsData.time_zone)
           setProfileSettingsReady(true)
           setProfileSettingsError('')
         }
@@ -518,6 +521,56 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
       }
       return failure.message
     }
+  }
+
+  async function saveTimeZone(nextTimeZone: string) {
+    if (!session) return 'No hay una sesión activa.'
+    try {
+      const { error: updateError } = await supabase.from('profiles').upsert({
+        id: session.user.id,
+        theme_id: theme,
+        time_zone: nextTimeZone,
+        updated_at: new Date().toISOString(),
+      })
+      if (updateError) throw new Error(updateError.message)
+      setTimeZone(nextTimeZone)
+      setAppTimeZone(nextTimeZone)
+      return null
+    } catch (cause) {
+      return cause instanceof Error ? cause.message : 'No se pudo guardar la zona horaria.'
+    }
+  }
+
+  async function changePassword(password: string) {
+    const { error: passwordError } = await supabase.auth.updateUser({ password })
+    return passwordError?.message ?? null
+  }
+
+  async function exportUserData() {
+    const queries = await Promise.all([
+      supabase.from('subjects').select('*'), supabase.from('events').select('*'),
+      supabase.from('milestones').select('*'), supabase.from('tasks').select('*'),
+      supabase.from('reminders').select('*'), supabase.from('projects').select('*'),
+      supabase.from('project_phases').select('*'), supabase.from('study_files').select('*'),
+      supabase.from('goals').select('*'), supabase.from('goal_steps').select('*'),
+      supabase.from('wishlist_items').select('*'), supabase.from('notes').select('*'),
+      supabase.from('money_categories').select('*'), supabase.from('money_transactions').select('*'),
+      supabase.from('monthly_budgets').select('*'),
+    ])
+    const failed = queries.find((result) => result.error)
+    if (failed?.error) return failed.error.message
+    const data = Object.fromEntries([
+      'subjects', 'events', 'milestones', 'tasks', 'reminders', 'projects', 'project_phases',
+      'study_files', 'goals', 'goal_steps', 'wishlist_items', 'notes', 'money_categories',
+      'money_transactions', 'monthly_budgets',
+    ].map((key, index) => [key, queries[index].data ?? []]))
+    const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), data }, null, 2)], { type: 'application/json' })
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = `high-spects-export-${currentDateKey()}.json`
+    link.click()
+    URL.revokeObjectURL(link.href)
+    return null
   }
 
   async function saveProfileAvatar(image: Blob) {
@@ -1074,11 +1127,15 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
           theme={theme}
           themeSaving={themeSaving}
           animationsEnabled={animationsEnabled}
+          timeZone={timeZone}
           settingsReady={profileSettingsReady === true}
           settingsError={profileSettingsError}
           onClose={() => setSettingsOpen(false)}
           onThemeChange={(nextTheme) => void updateTheme(nextTheme)}
           onSaveProfile={saveProfileSettings}
+          onSaveTimeZone={saveTimeZone}
+          onChangePassword={changePassword}
+          onExportData={exportUserData}
           onSaveAvatar={saveProfileAvatar}
           onSignOut={() => {
             if (!window.confirm('¿Quieres cerrar la sesión?')) return
