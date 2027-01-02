@@ -3356,3 +3356,9 @@ input[type='color'] {
 .task-time-totals { display: grid; gap: 6px; }
 .task-time-totals > div { display: flex; justify-content: space-between; gap: 10px; color: var(--color-muted); font-size: 11px; }
 .task-time-totals strong { color: var(--color-text-strong); font-variant-numeric: tabular-nums; }
+
+.statistics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.statistics-card { display: grid; align-content: start; gap: 8px; padding: 16px; border: var(--border-width-thin) solid var(--color-border); border-radius: var(--radius-medium); background: var(--color-panel-transparent); }
+.statistics-card > span { color: var(--color-muted); font-size: 11px; }
+.statistics-card strong { color: var(--color-text-strong); font-family: var(--font-display); font-size: 24px; }
+.statistics-card small { color: var(--color-muted); font-size: 10px; }

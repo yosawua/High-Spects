@@ -36,7 +36,7 @@ const ProfileSettings = lazy(() => import('./components/ProfileSettings'))
 const EconomyScreen = lazy(() => import('./components/EconomyScreen'))
 const NotesScreen = lazy(() => import('./components/NotesScreen'))
 
-type Screen = 'today' | 'calendar' | 'events' | 'subjects' | 'studyDetail' | 'goals' | 'wishlist' | 'economy' | 'notes'
+type Screen = 'today' | 'calendar' | 'events' | 'subjects' | 'studyDetail' | 'goals' | 'wishlist' | 'statistics' | 'economy' | 'notes'
 type StudyContext = { kind: 'subject'; subjectId: string } | { kind: 'general' }
 type ProjectForm = Pick<ProjectRow, 'name' | 'description' | 'due_at' | 'status'>
 type ProjectPhaseForm = Pick<ProjectPhaseRow, 'name' | 'due_at' | 'status'>
@@ -126,6 +126,7 @@ const navigation: NavigationSection[] = [
   },
   { id: 'goals', label: 'Metas', icon: 'goals', screen: 'goals' },
   { id: 'wishlist', label: 'Lista de deseos', icon: 'notes', screen: 'wishlist' },
+  { id: 'statistics', label: 'Estadísticas', icon: 'statistics', screen: 'statistics' },
   { id: 'economy', label: 'Economía', icon: 'economy', screen: 'economy' },
   { id: 'notes', label: 'Notas', icon: 'notes', screen: 'notes' },
 ]
@@ -138,6 +139,7 @@ type NavigationIconName =
   | 'goals'
   | 'economy'
   | 'notes'
+  | 'statistics'
   | 'collapse'
   | 'expand'
   | 'signout'
@@ -150,6 +152,7 @@ const screenTitles: Record<Screen, string> = {
   studyDetail: 'Estudios',
   goals: 'Metas',
   wishlist: 'Lista de deseos',
+  statistics: 'Estadísticas',
   economy: 'Economía',
   notes: 'Notas',
 }
@@ -972,6 +975,7 @@ function AuthenticatedApp({ supabase }: { supabase: ReturnType<typeof createSupa
             : supabase.from('wishlist_items').insert(form))}
           onDelete={(item) => { if (window.confirm(`¿Borrar “${item.name}” de tu lista?`)) void runMutation(() => supabase.from('wishlist_items').delete().eq('id', item.id)) }}
         />}
+        {screen === 'statistics' && <StatisticsScreen tasks={tasks} sessions={timeSessions} />}
         {screen === 'subjects' && (
           <SubjectsScreen
             subjects={subjects}
@@ -1335,6 +1339,7 @@ function NavigationIcon({ name }: { name: NavigationIconName }) {
     goals: 'M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5m-5 0 8-8m-4 0h4v4',
     economy: 'M3 6h18v12H3zM3 10h18m-6 4h3',
     notes: 'M5 4h14v16H5zM8 8h8M8 12h8M8 16h5',
+    statistics: 'M4 19V5m0 14h16M8 15v-4m4 4V7m4 8V9',
     collapse: 'M14 5 7 12l7 7M20 5v14',
     expand: 'M10 5l7 7-7 7M4 5v14',
     signout: 'M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7',
@@ -2037,6 +2042,23 @@ function SubjectsScreen({
       </section>
     </div>
   )
+}
+
+function StatisticsScreen({ tasks, sessions }: { tasks: TaskRow[]; sessions: TaskTimeSessionRow[] }) {
+  const completed = tasks.filter((task) => task.status === 'completed')
+  const onTime = completed.filter((task) => task.due_at && task.completed_at && task.completed_at <= task.due_at)
+  const tracked = tasks.map((task) => ({
+    taskId: task.id,
+    milliseconds: sessions.filter((session) => session.task_id === task.id && session.ended_at).reduce((sum, session) =>
+      sum + Math.max(0, new Date(session.ended_at!).getTime() - new Date(session.started_at).getTime()), 0),
+  })).filter((item) => item.milliseconds > 0)
+  const averageMs = tracked.length ? tracked.reduce((sum, item) => sum + item.milliseconds, 0) / tracked.length : 0
+  const average = averageMs ? `${Math.floor(averageMs / 3600000)} h ${Math.round((averageMs % 3600000) / 60000)} min` : 'Sin sesiones'
+  return <div className="page-content"><section className="panel"><PanelHeading title="Estadísticas" /><div className="statistics-grid">
+    <article className="statistics-card"><span>Tareas completadas</span><strong>{completed.length}</strong><small>De {tasks.filter((task) => task.status !== 'cancelled').length} tareas activas o completadas</small></article>
+    <article className="statistics-card"><span>Entregas a tiempo</span><strong>{onTime.length}</strong><small>Tareas completadas antes de su fecha límite</small></article>
+    <article className="statistics-card"><span>Tiempo promedio por tarea</span><strong>{average}</strong><small>Promedio de {tracked.length} tareas con tiempo registrado</small></article>
+  </div></section></div>
 }
 
 function WishlistScreen({
